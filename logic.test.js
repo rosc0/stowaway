@@ -143,18 +143,39 @@ test('a missile held out over a hole is not ready', () => {
   assert.equal(L.missiles(g).length, 0);
 });
 
-test('a shell warns first, then smashes the crate it lands on', () => {
+test('a shell warns first, then smashes every crate it touches and holes each square', () => {
   const g = empty({ beltSeconds: 1e6 });
   let e = [];
   while (!e.length) e = L.tick(g, .1);
-  const [x, y] = e[0].aimed;
-  L.add(g, 'engineTiny', x, y);
+  const cells = e[0].aimed;
+  assert.equal(cells.length, 2);
+  for (const c of cells) L.add(g, 'engineTiny', ...c);
   e = L.tick(g, 3.5); assert.equal(e.length, 0);
   e = L.tick(g, 1);
-  assert.equal(e[0].smashed.shape, 'engineTiny');
-  assert.deepEqual(g.holes, [[x, y]]);
+  assert.equal(e[0].smashed.length, 2);
+  assert.deepEqual(g.holes, cells);
   assert.equal(g.pieces.length, 0);
   assert.equal(g.mine, 19);
+  g.coins = 6;
+  L.repair(g, ...cells[0]);
+  assert.deepEqual(g.holes, [cells[1]]); // one patch, one square
+});
+
+test('blasts grow by the minute, stay joined up and only target solid floor', () => {
+  for (let seed = 1; seed <= 30; seed++) {
+    const g = L.newGame({ beltSeconds: 1e6, myHull: 1e6 }, seed), sizes = [];
+    while (g.t < 190) for (const e of L.tick(g, .1)) if (e.aimed) {
+      const holes = g.holes.map(String);
+      if (holes.length < 20) sizes.push([g.t, e.aimed.length]);
+      e.aimed.forEach(([x, y], i) => {
+        assert.ok(x >= 0 && x < 6 && y >= 0 && y < 6);
+        if (holes.length < 36) assert.ok(!holes.includes(x + ',' + y));
+        if (i) assert.ok(e.aimed.slice(0, i).some(([a, b]) => Math.abs(a - x) + Math.abs(b - y) === 1));
+      });
+    }
+    assert.ok(sizes.every(([t, n]) => n <= Math.min(4, 2 + Math.floor(t / 60))));
+    assert.equal(sizes[0][1], 2);
+  }
 });
 
 test('shells can be turned off', () => {

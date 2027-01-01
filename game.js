@@ -6,8 +6,8 @@ const $ = id => document.getElementById(id);
 const stage = $('stage'), cv = $('c'), ctx = cv.getContext('2d');
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 
-const KEYS = ['beltSeconds', 'size', 'junkPerBag', 'shellSeconds', 'repairCost'];
-let tune = { beltSeconds: L.RULES.beltSeconds, size: L.RULES.size, junkPerBag: L.RULES.junkPerBag, shellSeconds: L.RULES.shellSeconds, repairCost: L.RULES.repairCost, sound: true };
+const KEYS = ['beltSeconds', 'size', 'junkPerBag', 'shellSeconds', 'blastMax', 'repairCost'];
+let tune = { beltSeconds: L.RULES.beltSeconds, size: L.RULES.size, junkPerBag: L.RULES.junkPerBag, shellSeconds: L.RULES.shellSeconds, repairCost: L.RULES.repairCost, blastMax: L.RULES.blastMax, sound: true };
 try { Object.assign(tune, JSON.parse(localStorage.getItem('stowaway-tune') || '{}')); } catch {}
 const keep = () => { try { localStorage.setItem('stowaway-tune', JSON.stringify(tune)); } catch {} };
 
@@ -16,8 +16,8 @@ let view = new Map();       // crate id -> where it is drawn, as it catches up w
 let drag = null, ejecting = false, bits = [], flights = [], words = [], shake = 0, beltShown = 0, shownTheirs = 0, ready = [];
 
 function begin(saved) {
-  g = saved || L.newGame({ beltSeconds: tune.beltSeconds, size: tune.size, junkPerBag: tune.junkPerBag, shellSeconds: tune.shellSeconds, repairCost: tune.repairCost }, Date.now() | 0);
-  g.holes ||= []; g.coins ||= 0; g.shellWait ||= 0; g.rules = { ...L.RULES, ...g.rules }; // matches saved before shells and coins
+  g = saved || L.newGame({ beltSeconds: tune.beltSeconds, size: tune.size, junkPerBag: tune.junkPerBag, shellSeconds: tune.shellSeconds, repairCost: tune.repairCost, blastMax: tune.blastMax }, Date.now() | 0);
+  g.holes ||= []; g.coins ||= 0; g.shellWait ||= 0; g.rules = { ...L.RULES, ...g.rules }; if (!g.shell?.cells) g.shell = null; // matches saved before shells and coins
   for (const p of [...g.pieces]) L.settle(g, p);
   view = new Map(); bits = []; flights = []; words = []; drag = null; shake = 0; beltShown = g.wait; shownTheirs = g.theirs;
   setEject(false); layout(); changed();
@@ -72,14 +72,17 @@ function puff(x, y, n, cols, v = 30) {
 const say = (text, x, y, c = '#fff4dc') => words.push({ text, x, y, c, life: 1.1 });
 const middle = p => { const c = L.absCells(p); return [px(c.reduce((s, a) => s + a[0], 0) / c.length + .5), py(c.reduce((s, a) => s + a[1], 0) / c.length + .5)]; };
 
+const blastMiddle = b => [px(b.reduce((s, c) => s + c[0], 0) / b.length + .5), py(b.reduce((s, c) => s + c[1], 0) / b.length + .5)];
+
 // ---- events from the rules
 function arrived(e) {
   if (!e) return;
   if (e.aimed) { beep(700, 700, .09); beep(700, 700, .09, 'square', .05, .16); return; }
-  if (e.shell) {
-    const x = px(e.shell[0] + .5), y = py(e.shell[1] + .5);
-    if (drag && drag.p === e.smashed) drag = null;
-    shake = 6; SFX.boom(); puff(x, y, 30, ['#ff7a2f', '#ffd23f', '#5fb9b6', '#b18f63'], 55); say(e.smashed ? 'Smashed!' : 'Holed!', x, y - 6);
+  if (e.blast) {
+    const [x, y] = blastMiddle(e.blast);
+    if (drag && e.smashed.includes(drag.p)) drag = null;
+    shake = 5 + e.blast.length; SFX.boom(); say(e.smashed.length ? 'Smashed!' : 'Holed!', x, y - 6);
+    for (const c of e.blast) puff(px(c[0] + .5), py(c[1] + .5), 16, ['#ff7a2f', '#ffd23f', '#5fb9b6', '#b18f63'], 55);
   } else if (e.jam) {
     if (e.hole) puff(px(e.hole[0] + .5), py(e.hole[1] + .5), 18, ['#5fb9b6', '#6f5873', '#fff4dc'], 40);
     shake = 6; SFX.boom(); say(`Jammed! -${g.rules.jamDamage}`, geo.w / 2, geo.dock + 10, '#ffd23f');
@@ -296,13 +299,17 @@ function frame(now) {
   if (drag) crate(drag.p, dt, time);
 
   if (g.shell) { // where the next shell will land, closing in
-    const [a, b] = g.shell.at, left = g.shell.left, x = px(a), y = py(b), o = calm ? 0 : Math.round(left / g.rules.shellWarning * 4);
-    ctx.globalAlpha = calm ? .3 : .22 + .18 * Math.sin(time * (left < 1.5 ? 22 : 10)); box('#ff3b2f', x, y, Q, Q); ctx.globalAlpha = 1;
-    for (const [sx, sy] of [[0,0],[1,0],[0,1],[1,1]]) {
-      const cx = x + (sx ? Q + o : -o), cy = y + (sy ? Q + o : -o), h = sx ? -1 : 1, v = sy ? -1 : 1;
-      for (const [c, t] of [['#2a1f2d', 1], ['#ff3b2f', 0]]) { box(c, Math.min(cx, cx + h * 6) - t, Math.min(cy, cy + v * 2) - t, 6 + 2 * t, 2 + 2 * t); box(c, Math.min(cx, cx + h * 2) - t, Math.min(cy, cy + v * 6) - t, 2 + 2 * t, 6 + 2 * t); }
+    const { cells, left } = g.shell, [mx, my] = blastMiddle(cells), has = (a, b) => cells.some(c => c[0] === a && c[1] === b);
+    ctx.globalAlpha = calm ? .35 : .25 + .2 * Math.sin(time * (left < 1.5 ? 22 : 10));
+    for (const [a, b] of cells) box('#ff3b2f', px(a), py(b), Q, Q);
+    ctx.globalAlpha = 1;
+    for (const [c, t] of [['#2a1f2d', 3], ['#ff3b2f', 2]]) for (const [a, b] of cells) {
+      const x = px(a), y = py(b);
+      if (!has(a - 1, b)) box(c, x, y, t, Q); if (!has(a + 1, b)) box(c, x + Q - t, y, t, Q);
+      if (!has(a, b - 1)) box(c, x, y, Q, t); if (!has(a, b + 1)) box(c, x, y + Q - t, Q, t);
     }
-    if (left < .6) { const t = 1 - left / .6, sx = W * .62 + (x + 8 - W * .62) * t, sy = 20 + (y + 8 - 20) * t - Math.sin(t * Math.PI) * 14; box('#2a1f2d', sx - 4, sy - 4, 8, 8); box('#d86a8a', sx - 3, sy - 3, 6, 6); box('#fff4dc', sx - 2, sy - 2, 2, 2); }
+    box('#2a1f2d', mx - 5, my - 2, 10, 4); box('#2a1f2d', mx - 2, my - 5, 4, 10); box('#ff3b2f', mx - 4, my - 1, 8, 2); box('#ff3b2f', mx - 1, my - 4, 2, 8);
+    if (left < .6) { const t = 1 - left / .6, sx = W * .62 + (mx - W * .62) * t, sy = 20 + (my - 20) * t - Math.sin(t * Math.PI) * 14; box('#2a1f2d', sx - 4, sy - 4, 8, 8); box('#d86a8a', sx - 3, sy - 3, 6, 6); box('#fff4dc', sx - 2, sy - 2, 2, 2); }
   }
 
   for (const f of flights) {

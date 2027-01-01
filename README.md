@@ -10,9 +10,9 @@ This is the first prototype. It has one hold, and an enemy that lobs shells on a
 - Join a nose, one or more bodies and an engine in a line, then launch (or press space).
 - Drag junk into the chute at the bottom right and let go. It pays a coin per square.
 - Clear the top dock before the next crate lands, or it dents your hull.
-- Enemy shells mark a square, then smash the crate on it and hole the floor. Jams hole a square too.
+- Enemy shells mark a patch of squares, then smash the crates on it and hole each square. Blasts start at 2 squares and grow to 4. Jams hole a square too.
 - Carry crates over holes, but not past other crates. Let go over a hole and the crate slides to the nearest solid floor.
-- Tap a hole to patch it with coins.
+- Tap a hole to patch that square with coins.
 - Tap the belt to bring the next crate early.
 - Eject destroys any crate, at a cost to your hull.
 

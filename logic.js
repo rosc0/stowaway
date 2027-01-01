@@ -35,6 +35,7 @@ export const RULES = {
   shellSeconds: 16,   // time between enemy shells, 0 for none
   shellWarning: 4,    // how long the marker shows before a shell lands
   shellDamage: 1,
+  blastMax: 4,        // biggest blast, in squares
   coinsPerSquare: 1,  // scrap value
   repairCost: 6,      // coins to patch one hole
 };
@@ -191,15 +192,31 @@ function pickHole(g, emptyOnly) {
   return spots.length ? pick(g, spots) : null;
 }
 
-// A shell smashes whatever crate it lands on and takes the floor with it.
+// Blasts start at 2 squares and grow by one a minute, up to blastMax.
+export const blastSize = g => Math.min(g.rules.blastMax, 2 + Math.floor(g.t / 60));
+
+// A ragged, joined-up patch of solid floor. Smaller than asked for if there is not that much left.
+function pickBlast(g) {
+  const n = g.rules.size, first = pickHole(g) || [Math.floor(rand(g) * n), Math.floor(rand(g) * n)];
+  const cells = [first];
+  while (cells.length < blastSize(g)) {
+    const edge = cells.flatMap(([x, y]) => [[x+1,y],[x-1,y],[x,y+1],[x,y-1]]).filter(([x, y]) =>
+      x >= 0 && x < n && y >= 0 && y < n && !isHole(g, x, y) && !cells.some(c => c[0] === x && c[1] === y));
+    if (!edge.length) break;
+    cells.push(pick(g, edge));
+  }
+  return cells;
+}
+
+// A shell smashes every crate its blast touches and holes each square on its own.
 export function land(g) {
-  const [x, y] = g.shell.at, smashed = pieceAt(g, x, y) || null;
+  const blast = g.shell.cells;
   g.shell = null;
-  if (smashed) remove(g, smashed);
-  const holed = !isHole(g, x, y);
-  if (holed) g.holes.push([x, y]);
+  const smashed = g.pieces.filter(p => absCells(p).some(([x, y]) => blast.some(c => c[0] === x && c[1] === y)));
+  for (const p of smashed) remove(g, p);
+  for (const [x, y] of blast) if (!isHole(g, x, y)) g.holes.push([x, y]);
   hurt(g, g.rules.shellDamage);
-  return { shell: [x, y], smashed, holed };
+  return { blast, smashed };
 }
 
 function tickShell(g, dt) {
@@ -208,9 +225,8 @@ function tickShell(g, dt) {
   g.shellWait += dt;
   if (g.shellWait < g.rules.shellSeconds - g.rules.shellWarning) return null;
   g.shellWait = 0;
-  const n = g.rules.size;
-  g.shell = { at: pickHole(g) || [Math.floor(rand(g) * n), Math.floor(rand(g) * n)], left: g.rules.shellWarning };
-  return { aimed: g.shell.at };
+  g.shell = { cells: pickBlast(g), left: g.rules.shellWarning };
+  return { aimed: g.shell.cells };
 }
 
 function hurt(g, n) {
