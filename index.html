@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Stowaway</title>
-<meta name="claude:search" content="Stowaway is a frantic pixel art puzzle game. Crates arrive by conveyor into a tiny ship's cargo hold; you drag to slide them, tap to turn them, join a nose, body and engine into a missile, and launch it at an enemy ship. A computer opponent builds missiles in its own visible hold and fires back, punching holes in your floor. Scrap pays for patches. Unwanted crates go down a scrap chute. Single player prototype with tuning sliders, in the spirit of sokoban and sliding block puzzles.">
+<meta name="claude:search" content="Stowaway is a frantic pixel art puzzle game. Crates arrive by conveyor into a tiny ship's cargo hold; you drag to slide them, tap to turn them, join a nose, body and engine into a missile, and launch it at an enemy ship. A computer opponent builds missiles in its own visible hold and fires back, punching holes in your floor. Scrap pays for patches. Unwanted crates go down a scrap chute. Play the computer, or join a room by name and play a friend on another phone, in the spirit of sokoban and sliding block puzzles.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&display=swap">
 <style>
@@ -13,6 +13,7 @@ body{background:linear-gradient(var(--sky) var(--horizon,15%),var(--sea) var(--h
 canvas{display:block;width:100%;height:100%;touch-action:none}
 button{font:inherit;font-weight:700;color:var(--dark);background:var(--pale);border:0;border-radius:3px;min-height:44px;padding:4px 14px;cursor:pointer;box-shadow:inset 0 -4px #0003}
 button:active{transform:translateY(2px)}button:focus-visible,input:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+.hull span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hull{position:absolute;top:6px;width:36%;font-size:15px;line-height:1.15;font-weight:700}
 .hull i{display:block;height:9px;background:#0004;margin-top:3px}.hull b{display:block;height:100%;width:100%;background:var(--hull);transition:width .25s}
 #me{left:8px}#them{right:8px;text-align:right}#them b{margin-left:auto;background:#4b3a86}
@@ -26,7 +27,9 @@ dialog::backdrop{background:#14252bb0}
 h1,h2{margin:0 0 8px;font-size:38px;line-height:1.05}h2{font-size:30px}
 p,ul{margin:0 0 14px}ul{padding-left:20px}li{margin-bottom:5px}
 dialog button{width:100%;margin-top:8px;background:#e6d5b5}dialog .go{background:var(--hull);color:#fff}
-label{display:block;margin-top:10px}label span{float:right;font-weight:700}input[type=range]{width:100%;height:32px;accent-color:var(--hull)}
+label{display:block;margin-top:10px}label span{float:right;font-weight:700}input:not([type=range]){width:100%;height:46px;padding:0 10px;font:inherit;border:3px solid var(--dark);border-radius:3px;background:#fff;color:var(--dark);user-select:text;-webkit-user-select:text}
+#people div{display:flex;gap:6px;align-items:center;margin-top:8px}#people span{flex:1;overflow-wrap:anywhere}#people button{width:auto;margin:0}[hidden]{display:none!important}
+input[type=range]{width:100%;height:32px;accent-color:var(--hull)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head>
 <body>
@@ -49,7 +52,32 @@ label{display:block;margin-top:10px}label span{float:right;font-weight:700}input
     <li>Crates can cross holes but not rest there. Tap one to patch it for <span id="price"></span> coins.</li>
     <li>In a hurry? Tap the belt for the next crate.</li>
   </ul>
-  <button class="go" id="start">Start</button>
+  <button class="go" id="start">Play the computer</button>
+  <button id="friend">Play a friend</button>
+</dialog>
+
+<dialog id="lobby">
+  <h2>Play a friend</h2>
+  <form id="join">
+    <label for="who">Your name</label><input id="who" maxlength="12" autocomplete="off" required>
+    <label for="room">Room</label><input id="room" maxlength="24" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+    <p style="font-size:15px;margin:6px 0 0">Everyone who types the same room meets there.</p>
+    <button class="go">Join</button>
+  </form>
+  <div id="inroom" hidden>
+    <p id="roomline" role="status"></p>
+    <div id="people"></div>
+    <button id="share">Copy invite link</button>
+    <button id="exit">Change name or room</button>
+  </div>
+  <button id="solo">Play the computer</button>
+</dialog>
+
+<dialog id="netmenu">
+  <h2>Still playing</h2>
+  <p>The match keeps going while this is open.</p>
+  <button class="go" id="back">Back to it</button>
+  <button id="leave">Leave the match</button>
 </dialog>
 
 <dialog id="pause">

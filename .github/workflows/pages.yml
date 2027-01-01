@@ -27,7 +27,7 @@ jobs:
           node-version: 22
       - run: npm test
       - name: Gather the site
-        run: mkdir _site && cp index.html game.js bot.js logic.js sprites.js _site/
+        run: mkdir _site && cp index.html game.js bot.js lobby.js net.js logic.js sprites.js _site/
       - uses: actions/upload-pages-artifact@v3
       - id: deployment
         uses: actions/deploy-pages@v4

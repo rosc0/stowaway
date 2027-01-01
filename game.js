@@ -1,6 +1,8 @@
 // Drawing, touch, sound and screens. The rules are in logic.js, the art in sprites.js.
 import * as L from './logic.js';
 import * as Bot from './bot.js';
+import { createLobby, pack, tidyName, tidyRoom } from './lobby.js';
+import { link } from './net.js';
 import { Q, MINI, sprite, rocket, enemy, hole, backdrop } from './sprites.js';
 
 const $ = id => document.getElementById(id);
@@ -24,7 +26,7 @@ let geo, back, scale = 3, running = false;
 let view = new Map();       // crate id -> where it is drawn, as it catches up with the rules
 let drag = null, ejecting = false, bits = [], flights = [], words = [], shake = 0, beltShown = 0, ready = [], foeView = new Map();
 
-function begin(saved) {
+function begin(saved) { // a match against the bot, or one that is already made up
   const { sound, ...rules } = tune, seed = Date.now() | 0;
   // a hit on them lands as fast as the missile flies: the bot would not use the warning anyway
   m = saved || { me: L.newSide(rules, seed), foe: L.newSide({ ...rules, warning: .7 }, seed ^ 0x5bd1e995), think: 0, over: null };
@@ -52,10 +54,10 @@ addEventListener('resize', layout);
 const px = x => geo.x + x * Q, py = y => geo.hold + y * Q;
 
 function changed() {
-  ready = L.missiles(g);
+  ready = L.missiles(g); $('menu').textContent = m.net ? 'Menu' : 'Pause';
   const dmg = ready.reduce((s, m) => s + m.damage, 0);
   $('fire').disabled = !dmg; $('fire').textContent = dmg ? `Launch ${dmg}` : 'Launch';
-  bar('me', 'You', g.hull, g.rules.hull); bar('them', 'Enemy', foe.hull, foe.rules.hull);
+  bar('me', 'You', g.hull, g.rules.hull); bar('them', m.net ? m.net.name : 'Enemy', foe.hull, foe.rules.hull);
 }
 function bar(id, name, v, max) { $(id).firstElementChild.textContent = `${name} ${v}`; $(id).querySelector('b').style.width = v / max * 100 + '%'; }
 
@@ -92,6 +94,7 @@ const onMini = (x, y) => [geo.ship[0] + MINI.x + x * cellMini(), geo.ship[1] + M
 const centre = cells => [cells.reduce((s, c) => s + c[0], 0) / cells.length + .5, cells.reduce((s, c) => s + c[1], 0) / cells.length + .5];
 
 function arrived(e) {
+  if (m.net && (e.blast || e.jam)) m.net.events.push({ n: ++m.net.n, c: e.blast || [], d: e.damage || g.rules.jamDamage });
   if (e.blast) {
     const [x, y] = blastMiddle(e.blast);
     if (drag && e.smashed.includes(drag.p)) drag = null;
@@ -118,29 +121,36 @@ function botTurn(dt) {
   m.think = Math.random() * .3; // not quite a metronome
   const did = Bot.act(foe, g, tune.skill);
   if (did.launched) {
-    puff(...onMini(foe.rules.size / 2, 1), 14, ['#fff4dc', '#ffd23f'], 30); SFX.launch();
-    say('Incoming!', geo.w / 2, geo.dock + 20, '#ff8a66'); beep(700, 700, .09, 'square', .05, .2); beep(700, 700, .09, 'square', .05, .36);
+    incoming();
   }
+}
+function incoming() {
+  puff(...onMini(foe.rules.size / 2, 1), 14, ['#fff4dc', '#ffd23f'], 30); SFX.launch();
+  say('Incoming!', geo.w / 2, geo.dock + 20, '#ff8a66'); beep(700, 700, .09, 'square', .05, .2); beep(700, 700, .09, 'square', .05, .36);
 }
 function fire() {
   if (!running || !ready.length) return;
   if (drag && ready.some(r => r.ids.includes(drag.p.id))) drag = null;
   const from = ready.map(r => r.ids.map(id => middle(g.pieces.find(p => p.id === id))));
   L.launch(g, foe).forEach((r, i) => {
+    if (m.net) m.net.shots.push({ n: ++m.net.n, c: r.shot.cells, d: r.damage });
     const mid = from[i], [tx, ty] = onMini(...centre(r.shot.cells));
     mid.forEach(([x, y]) => puff(x, y, 10, ['#fff4dc', '#c9b9b2', '#ffd23f'], 45));
     flights.push({ x: mid[0][0], y: mid[0][1], x0: mid[0][0], y0: mid[0][1], t: 0, tx, ty });
   });
-  SFX.launch(); changed();
+  SFX.launch(); changed(); tell();
 }
 function finish() {
   if (!running || (g.hull && foe.hull)) return;
   m.over = foe.hull ? 'lost' : 'won';
-  running = false; drag = null;
+  running = false; drag = null; tell();
   setTimeout(() => {
     const s = g.stats, min = Math.floor(g.t / 60), sec = String(Math.floor(g.t % 60)).padStart(2, '0');
-    $('end').querySelector('h2').textContent = m.over === 'won' ? 'You sank them' : 'Your hull gave out';
-    $('end').querySelector('p').textContent = `${min}:${sec} on the clock against skill ${tune.skill}. Missiles: you ${s.launched}, them ${foe.stats.launched}. Your biggest hit: ${s.best}. Crates scrapped: ${s.scrapped}. Belt jams: ${s.jams}.`;
+    const net = m.net, head = !g.hull && !foe.hull ? 'You both went down' : m.over === 'won' ? `You sank ${net ? net.name : 'them'}` : net ? `${net.name} sank you` : 'Your hull gave out';
+    if (net) { lobby.end(pack(g, net)); net.done = true; }
+    $('end').querySelector('h2').textContent = head;
+    $('again').textContent = net ? 'Rematch' : 'Play again'; $('tune').textContent = net ? 'Back to the room' : 'Change settings';
+    $('end').querySelector('p').textContent = `${min}:${sec} on the clock${net ? '' : ` against skill ${tune.skill}`}. Missiles: you ${s.launched}, them ${foe.stats.launched}. Your biggest hit: ${s.best}. Crates scrapped: ${s.scrapped}. Belt jams: ${s.jams}.`;
     open('end');
   }, 1400);
 }
@@ -228,20 +238,113 @@ addEventListener('keydown', e => {
 // ---- screens
 function open(id) { for (const d of document.querySelectorAll('dialog')) if (d.open) d.close(); $(id).showModal(); }
 function play() { for (const d of document.querySelectorAll('dialog')) if (d.open) d.close(); running = !m.over; }
-function pause() { running = false; drop(); $('resume').hidden = !!m.over; open('pause'); }
+function pause() {
+  if (m.net && !m.over) { drop(); return open('netmenu'); } // no stopping the clock on a friend
+  running = false; drop(); $('resume').hidden = !!m.over; open('pause');
+}
 function setEject(on) { ejecting = on; $('eject').setAttribute('aria-pressed', on); $('eject').textContent = on ? 'Pick one' : 'Eject'; }
-$('start').onclick = () => { wake(); play(); };
+$('start').onclick = () => { wake(); if (m.net) begin(); play(); };
 $('resume').onclick = play;
 $('menu').onclick = () => running && pause();
-$('tune').onclick = pause;
-$('restart').onclick = $('again').onclick = () => { wake(); begin(); play(); };
+$('tune').onclick = () => m.net ? showLobby() : pause();
+$('restart').onclick = () => { wake(); begin(); play(); };
+$('again').onclick = () => { wake(); if (m.net) { lobby?.ask(m.net.id); showLobby(); } else { begin(); play(); } };
+$('back').onclick = play;
+$('leave').onclick = () => { m.over = 'left'; running = false; lobby.end(pack(g, m.net)); m.net.done = true; showLobby(); };
 $('fire').onclick = fire;
 $('eject').onclick = () => running && setEject(!ejecting);
 $('sound').onclick = () => { tune.sound = !tune.sound; keep(); labels(); };
-for (const d of document.querySelectorAll('dialog')) d.addEventListener('cancel', e => { e.preventDefault(); if (d.id === 'pause' && !m.over) play(); });
+for (const d of document.querySelectorAll('dialog')) d.addEventListener('cancel', e => { e.preventDefault(); if ((d.id === 'pause' || d.id === 'netmenu') && !m.over) play(); });
 function labels() { $('price').textContent = tune.repairCost; for (const k of KEYS) { $(k).value = tune[k]; document.querySelector(`[for=${k}] span`).textContent = tune[k]; } $('sound').textContent = 'Sound: ' + (tune.sound ? 'on' : 'off'); }
-for (const k of KEYS) $(k).oninput = () => { tune[k] = +$(k).value; if (k !== 'size') g.rules[k] = foe.rules[k] = tune[k]; keep(); labels(); };
-document.addEventListener('visibilitychange', () => { if (document.hidden && running) pause(); });
+for (const k of KEYS) $(k).oninput = () => { tune[k] = +$(k).value; if (k !== 'size' && !m.net) g.rules[k] = foe.rules[k] = tune[k]; keep(); labels(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden && running && !m.net) pause(); });
+
+// ---- playing a person
+// My phone runs my ship and reports on it four times a second. Theirs does the same. A missile is aimed
+// by whoever fires it, and lands on the clock of whoever it hits.
+let lobby = null, note = '';
+const ROOM = tidyRoom(location.hash.slice(1).replace(/^room-/, ''));
+const remember = (k, v) => { try { if (v === undefined) return localStorage.getItem(k) || ''; localStorage.setItem(k, v); } catch { return ''; } };
+
+function tell() { if (m.net && !m.net.done) lobby?.state(pack(g, m.net)); }
+function runNet(net) { // one step of a match against a person, at the speed of the real clock
+  const now = performance.now(); let left = Math.min(30, (now - net.clock) / 1000); net.clock = now;
+  while (left > 0 && running) { const dt = Math.min(.05, left); left -= dt; foe.t = g.t; L.tick(g, dt).forEach(arrived); }
+}
+setInterval(() => { if (!m?.net || m.net.done) return; if (document.hidden && running) runNet(m.net); tell(); }, 250);
+
+function startNet(opp) {
+  const foeSide = L.newSide({}, 1); foeSide.pieces = [];
+  begin({ me: L.newSide({}, (Math.random() * 1e9) | 0), foe: foeSide, over: null, net: { ...opp, n: 0, shots: [], events: [], shot: 0, event: 0, clock: 0 } });
+  const mine = m;
+  for (const d of document.querySelectorAll('dialog')) if (d.open) d.close();
+  running = false; note = '';
+  ['3', '2', '1', 'Go!'].forEach((t, i) => setTimeout(() => {
+    if (m !== mine || m.over) return;
+    say(t, geo.w / 2, geo.hold + 50, '#ffd23f'); beep(i < 3 ? 440 : 880, i < 3 ? 440 : 880, .15);
+    if (i === 3) { m.net.clock = performance.now(); running = true; }
+  }, i * 900));
+  navigator.wakeLock?.request('screen').catch(() => {});
+}
+function theirState(s) {
+  const net = m.net; if (!net || net.done) return;
+  Object.assign(foe, { hull: s.hull, holes: s.holes, pieces: s.pieces, incoming: s.incoming }); foe.stats.launched = s.launched;
+  for (const e of s.events) if (e.n > net.event) { net.event = e.n; theirs(e.c.length ? { blast: e.c, damage: e.d } : { jam: true }); }
+  for (const e of s.shots) if (e.n > net.shot) { net.shot = e.n; if (!m.over) { g.incoming.push({ cells: e.c, left: g.rules.warning, damage: Math.min(e.d, 99) }); incoming(); } }
+  changed(); finish();
+}
+function theyLeft(why) {
+  if (!m.net || m.over) return;
+  m.over = 'left'; m.net.done = true; running = false; drag = null;
+  note = why === 'lost' ? `Lost contact with ${m.net.name}.` : `${m.net.name} left the match.`; showLobby();
+}
+
+function join(name, room) {
+  lobby?.close();
+  remember('stowaway-name', name); remember('stowaway-room', room);
+  try { history.replaceState(null, '', '#room-' + room); } catch {}
+  const id = Array.from({ length: 10 }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.random() * 36 | 0]).join('');
+  lobby = createLobby({ name, id, connect: (me, h) => link(room, me, h), on: {
+    change: drawRoom, start: startNet, state: theirState, left: theyLeft,
+    refused: (p, busy) => { note = busy ? `${p.name} is in a match.` : `${p.name} can't play right now.`; },
+    ask: p => { if (running) { beep(520, 780, .2); return say(`${p.name} wants to play`, geo.w / 2, geo.dock + 12); } beep(520, 780, .2); note = ''; showLobby(); },
+  } });
+  lobby.room = room; lobby.since = Date.now();
+  drawRoom();
+}
+setInterval(() => lobby?.beat(), 2000);
+addEventListener('pagehide', () => lobby?.close());
+addEventListener('pageshow', e => { if (e.persisted && lobby) location.reload(); });
+
+function showLobby() { if (!$('lobby').open) open('lobby'); drawRoom(); }
+function drawRoom() {
+  $('join').hidden = !!lobby; $('inroom').hidden = !lobby;
+  if (!lobby) return;
+  const all = lobby.people(), slow = !lobby.up && Date.now() - lobby.since > 10000;
+  $('roomline').textContent = note || (slow ? "Can't get through. Check your internet, or open rosc0.github.io/stowaway in your browser." : !lobby.up ? 'Connecting...' :
+    all.length ? `You're ${tidyName(remember('stowaway-name'))} in room ${lobby.room}. Pick someone:` : `You're in room ${lobby.room}. Nobody else is here yet, so send them the link.`);
+  const key = JSON.stringify(all); // leave the buttons alone unless something changed, so taps are not lost
+  if ($('people').dataset.key === key) return;
+  $('people').dataset.key = key;
+  $('people').replaceChildren(...all.map(p => {
+    const row = document.createElement('div'), who = document.createElement('span');
+    who.textContent = p.name + (p.state === 'busy' ? (p.against ? ` (playing ${p.against})` : ' (playing)') : p.state === 'asks' ? ' wants to play' : '');
+    row.append(who);
+    const add = (text, go, fn) => { const b = document.createElement('button'); b.textContent = text; if (go) b.className = 'go'; b.onclick = () => { wake(); note = ''; fn(); drawRoom(); }; row.append(b); };
+    if (p.state === 'free') add('Play', true, () => lobby.ask(p.id));
+    if (p.state === 'asked') add('Asked. Cancel?', false, () => lobby.cancel());
+    if (p.state === 'asks') { add('Accept', true, () => lobby.accept(p.id)); add('No', false, () => lobby.refuse(p.id)); }
+    return row;
+  }));
+}
+$('friend').onclick = () => { wake(); showLobby(); };
+$('join').onsubmit = e => { e.preventDefault(); wake(); const room = tidyRoom($('room').value); if (!room) return $('room').focus(); note = ''; join(tidyName($('who').value), room); };
+$('share').onclick = () => { navigator.clipboard?.writeText(location.href).then(() => { $('share').textContent = 'Link copied'; setTimeout(() => { $('share').textContent = 'Copy invite link'; }, 1500); }).catch(() => { note = location.href; drawRoom(); }); };
+$('solo').onclick = () => { wake(); lobby?.cancel(); if (m.net || m.over) begin(); play(); };
+$('exit').onclick = () => { lobby?.close(); lobby = null; note = ''; drawRoom(); };
+$('who').value = remember('stowaway-name');
+$('room').value = ROOM || remember('stowaway-room') || Math.random().toString(36).replace(/[^a-z]/g, '').slice(0, 5);
+if (ROOM) { $('friend').className = 'go'; $('start').className = ''; $('friend').textContent = 'Join the room'; $('friend').after($('start')); }
 
 // ---- drawing
 function look(p) { let v = view.get(p.id); if (!v) view.set(p.id, v = { x: p.x, y: p.y, spin: 0, path: [], rate: 0 }); return v; }
@@ -300,7 +403,8 @@ let last = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(.05, (now - last) / 1000 || 0), time = now / 1000; last = now;
-  if (running) {
+  if (running && m.net) runNet(m.net);
+  else if (running) {
     L.tick(g, dt).forEach(arrived);
     if (running) L.tick(foe, dt).forEach(theirs);
     if (running) botTurn(dt);
@@ -369,11 +473,16 @@ function frame(now) {
     }
   }
 
-  for (const f of flights) {
-    f.t += dt * 1.5; const t = Math.min(1, f.t), e = t * t, { tx, ty } = f, x = f.x0 + (tx - f.x0) * e, y = f.y0 + (ty - f.y0) * e;
-    const s = 1 - .7 * t; puff(x, y + 20 * s, 2, ['#fff4dc', '#ffd23f', '#ff7a2f'], 14);
-    ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(tx - f.x0, f.y0 - ty)); ctx.scale(s, s); ctx.drawImage(rocket, -8, -24); ctx.restore();
-    if (t === 1) f.done = true;
+  for (const f of flights) { // straight across to the bot. Against a person: up and away, then down when it lands.
+    f.t += dt;
+    const lob = m.net ? g.rules.warning + .1 : 0, late = lob - .7;
+    let x0 = f.x0, y0 = f.y0, tx = f.tx, ty = f.ty, t = Math.min(1, (f.t - (f.t > late ? late : 0)) / .67);
+    if (lob && f.t <= late) { if (f.t > .67) continue; tx = x0 + (tx - x0) * .3; ty = -40; }
+    else if (lob) { x0 = tx - 20; y0 = -30; }
+    const e = t * t, x = x0 + (tx - x0) * e, y = y0 + (ty - y0) * e, s = lob && f.t > late ? .35 : 1 - .7 * t;
+    puff(x, y + (ty > y0 ? -20 : 20) * s, 2, ['#fff4dc', '#ffd23f', '#ff7a2f'], 14);
+    ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(tx - x0, y0 - ty)); ctx.scale(s, s); ctx.drawImage(rocket, -8, -24); ctx.restore();
+    if (f.t >= Math.max(.67, lob)) f.done = true;
   }
   flights = flights.filter(f => !f.done);
   for (const b of bits) { b.life -= dt; b.x += b.vx * dt; b.y += b.vy * dt; b.vx *= .96; b.vy *= .96; box(b.c, b.x, b.y, b.r, b.r); }
@@ -386,7 +495,7 @@ function frame(now) {
 // ---- go. A new version of the page picks up the match, paused.
 function boot(saved) {
   labels();
-  const old = saved?.m?.foe && !saved.m.over ? saved.m : null; // matches from before the bot start over
+  const old = saved?.m?.foe && !saved.m.over && !saved.m.net ? saved.m : null; // matches from before the bot start over
   begin(old);
   requestAnimationFrame(frame);
   if (old) pause(); else open('intro');
