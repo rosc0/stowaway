@@ -1,13 +1,13 @@
 // Drawing, touch, sound and screens. The rules are in logic.js, the art in sprites.js.
 import * as L from './logic.js';
-import { Q, sprite, rocket, enemy, backdrop } from './sprites.js';
+import { Q, sprite, rocket, enemy, hole, backdrop } from './sprites.js';
 
 const $ = id => document.getElementById(id);
 const stage = $('stage'), cv = $('c'), ctx = cv.getContext('2d');
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 
-const KEYS = ['beltSeconds', 'size', 'junkPerBag'];
-let tune = { beltSeconds: L.RULES.beltSeconds, size: L.RULES.size, junkPerBag: L.RULES.junkPerBag, sound: true };
+const KEYS = ['beltSeconds', 'size', 'junkPerBag', 'shellSeconds', 'repairCost'];
+let tune = { beltSeconds: L.RULES.beltSeconds, size: L.RULES.size, junkPerBag: L.RULES.junkPerBag, shellSeconds: L.RULES.shellSeconds, repairCost: L.RULES.repairCost, sound: true };
 try { Object.assign(tune, JSON.parse(localStorage.getItem('stowaway-tune') || '{}')); } catch {}
 const keep = () => { try { localStorage.setItem('stowaway-tune', JSON.stringify(tune)); } catch {} };
 
@@ -16,7 +16,9 @@ let view = new Map();       // crate id -> where it is drawn, as it catches up w
 let drag = null, ejecting = false, bits = [], flights = [], words = [], shake = 0, beltShown = 0, shownTheirs = 0, ready = [];
 
 function begin(saved) {
-  g = saved || L.newGame({ beltSeconds: tune.beltSeconds, size: tune.size, junkPerBag: tune.junkPerBag }, Date.now() | 0);
+  g = saved || L.newGame({ beltSeconds: tune.beltSeconds, size: tune.size, junkPerBag: tune.junkPerBag, shellSeconds: tune.shellSeconds, repairCost: tune.repairCost }, Date.now() | 0);
+  g.holes ||= []; g.coins ||= 0; g.shellWait ||= 0; g.rules = { ...L.RULES, ...g.rules }; // matches saved before shells and coins
+  for (const p of [...g.pieces]) L.settle(g, p);
   view = new Map(); bits = []; flights = []; words = []; drag = null; shake = 0; beltShown = g.wait; shownTheirs = g.theirs;
   setEject(false); layout(); changed();
 }
@@ -58,6 +60,7 @@ const wake = () => { try { ac ||= new AudioContext(); ac.resume(); } catch {} };
 const SFX = {
   step: () => beep(150, 110, .03, 'triangle', .07), turn: () => beep(330, 500, .06), stuck: () => beep(120, 90, .1, 'sawtooth'),
   land: () => beep(110, 55, .12, 'triangle', .16), scrap: () => { beep(500, 90, .18, 'sawtooth'); beep(880, 1320, .08, 'square', .04, .12); },
+  fix: () => { beep(260, 260, .05, 'square', .07); beep(390, 390, .05, 'square', .07, .09); beep(620, 620, .12, 'square', .05, .18); },
   link: () => { beep(520, 520, .07); beep(780, 780, .12, 'square', .05, .07); }, launch: () => beep(90, 900, .6, 'sawtooth', .06),
   boom: () => { beep(160, 30, .5, 'sawtooth', .14); beep(70, 25, .6, 'square', .08); },
 };
@@ -72,7 +75,13 @@ const middle = p => { const c = L.absCells(p); return [px(c.reduce((s, a) => s +
 // ---- events from the rules
 function arrived(e) {
   if (!e) return;
-  if (e.jam) {
+  if (e.aimed) { beep(700, 700, .09); beep(700, 700, .09, 'square', .05, .16); return; }
+  if (e.shell) {
+    const x = px(e.shell[0] + .5), y = py(e.shell[1] + .5);
+    if (drag && drag.p === e.smashed) drag = null;
+    shake = 6; SFX.boom(); puff(x, y, 30, ['#ff7a2f', '#ffd23f', '#5fb9b6', '#b18f63'], 55); say(e.smashed ? 'Smashed!' : 'Holed!', x, y - 6);
+  } else if (e.jam) {
+    if (e.hole) puff(px(e.hole[0] + .5), py(e.hole[1] + .5), 18, ['#5fb9b6', '#6f5873', '#fff4dc'], 40);
     shake = 6; SFX.boom(); say(`Jammed! -${g.rules.jamDamage}`, geo.w / 2, geo.dock + 10, '#ffd23f');
     puff(geo.x + 16, geo.dock + 2, 16, ['#ff7a2f', '#ffd23f', '#6b5c62']);
   } else { view.set(e.piece.id, { x: 0, y: -3.1, spin: 0, path: [[0, -2]], rate: 14 }); SFX.land(); }
@@ -114,7 +123,7 @@ function nearest(x, y) { // a thumb is allowed to miss by a bit
 }
 function turnPiece(p, c) {
   const from = { x: p.x, y: p.y }, v = look(p), before = ready.length;
-  if (L.rotate(g, p, ...c)) { v.spin -= Math.PI / 2; v.pivot = c.map(n => n + .5); v.x = p.x; v.y = p.y; v.path = []; SFX.turn(); linked(before); }
+  if (L.rotate(g, p, ...c, drag?.p === p)) { v.spin -= Math.PI / 2; v.pivot = c.map(n => n + .5); v.x = p.x; v.y = p.y; v.path = []; SFX.turn(); linked(before); }
   else { v.wob = .25; SFX.stuck(); }
   return from;
 }
@@ -126,6 +135,8 @@ cv.addEventListener('pointerdown', e => {
   if (drag) { if (e.pointerId !== drag.id) turnHeld(); return; } // second finger turns the crate you hold
   const a = at(e);
   if (a.ay > geo.belt - 2 && a.ay < geo.dock && !L.dockBusy(g)) return arrived(L.deliver(g));
+  const sq = [Math.floor(a.x), Math.floor(a.y)];
+  if (!ejecting && L.isHole(g, ...sq) && !L.pieceAt(g, ...sq)) return patch(sq);
   const hitp = nearest(a.x, a.y);
   if (!hitp) return;
   if (ejecting) { const m = middle(hitp.p); L.eject(g, hitp.p); puff(...m, 24, ['#ff7a2f', '#ffd23f', '#6b5c62'], 50); say(`-${g.rules.ejectDamage} hull`, ...m); shake = 4; SFX.boom(); setEject(false); changed(); finish(); return; }
@@ -151,12 +162,25 @@ function turnHeld() {
   turnPiece(drag.p, c);
   Object.assign(drag, { c, px: drag.p.x, py: drag.p.y, sx: drag.fx, sy: drag.fy, moved: true, lean: null });
 }
+function patch(sq) {
+  const x = px(sq[0] + .5), y = py(sq[1] + .5);
+  if (L.repair(g, ...sq)) { SFX.fix(); puff(x, y, 14, ['#ffd23f', '#fff4dc', '#6f5873'], 35); say('Patched', x, y - 4); changed(); }
+  else { SFX.stuck(); say(`Needs ${g.rules.repairCost - g.coins} more`, x, y - 4, '#ffd23f'); }
+}
+function rest(p) { // put a crate down, on solid floor
+  const how = L.settle(g, p), v = look(p);
+  if (how === 'moved') { v.path.push([p.x, p.y]); v.rate = 18; SFX.step(); }
+  if (how === 'sank') { const m = middle(p); puff(...m, 18, ['#5fb9b6', '#fff4dc'], 40); say('Sank', ...m); SFX.boom(); }
+  changed();
+}
+function drop() { if (drag) { const { p } = drag; drag = null; if (g.pieces.includes(p)) rest(p); } }
 function letGo(e) {
   if (!drag || e.pointerId !== drag.id) return;
   const { p, c, moved } = drag; drag = null;
   if (!moved) { if (e.type === 'pointerup') turnPiece(p, c); return; }
-  const m = middle(p);
-  if (L.dropIntoChute(g, p)) { puff(m[0], geo.chute + 4, 18, ['#b18f63', '#c9c2cf', '#ffd23f'], 45); say('Scrapped', m[0] - 8, geo.chute - 4); SFX.scrap(); shake = 2; changed(); }
+  const m = middle(p), before = ready.length, coins = L.dropIntoChute(g, p);
+  if (!coins) { rest(p); linked(before); }
+  else { puff(m[0], geo.chute + 4, 18, ['#b18f63', '#c9c2cf', '#ffd23f'], 45); say(`+${coins}`, m[0], geo.chute - 4, '#ffd23f'); SFX.scrap(); shake = 2; changed(); }
 }
 cv.addEventListener('pointerup', letGo); cv.addEventListener('pointercancel', letGo);
 cv.addEventListener('contextmenu', e => e.preventDefault());
@@ -171,7 +195,7 @@ addEventListener('keydown', e => {
 // ---- screens
 function open(id) { for (const d of document.querySelectorAll('dialog')) if (d.open) d.close(); $(id).showModal(); }
 function play() { for (const d of document.querySelectorAll('dialog')) if (d.open) d.close(); running = !g.over; }
-function pause() { running = false; drag = null; $('resume').hidden = !!g.over; open('pause'); }
+function pause() { running = false; drop(); $('resume').hidden = !!g.over; open('pause'); }
 function setEject(on) { ejecting = on; $('eject').setAttribute('aria-pressed', on); $('eject').textContent = on ? 'Pick one' : 'Eject'; }
 $('start').onclick = () => { wake(); play(); };
 $('resume').onclick = play;
@@ -212,7 +236,7 @@ function crate(p, dt, time) {
   ctx.drawImage(s.img, -s.ox, -s.oy);
   const lit = ready.some(m => m.ids.includes(p.id));
   if (lit || held || ejecting) {
-    ctx.globalAlpha = lit ? .55 + .45 * Math.sin(time * 9) : .9; ctx.fillStyle = ejecting ? '#ff6a4d' : lit ? '#ffd23f' : '#fff4dc';
+    ctx.globalAlpha = lit ? .55 + .45 * Math.sin(time * 9) : .9; ctx.fillStyle = ejecting || (held && L.overHole(g, p)) ? '#ff6a4d' : lit ? '#ffd23f' : '#fff4dc';
     const cs = L.cellsOf(p), has = (a, b) => cs.some(c => c[0] === a && c[1] === b);
     for (const [a, b] of cs) { const X = a * Q, Y = b * Q; if (!has(a - 1, b)) ctx.fillRect(X, Y, 1, Q); if (!has(a + 1, b)) ctx.fillRect(X + Q - 1, Y, 1, Q); if (!has(a, b - 1)) ctx.fillRect(X, Y, Q, 1); if (!has(a, b + 1)) ctx.fillRect(X, Y + Q - 1, Q, 1); }
   }
@@ -224,7 +248,7 @@ let last = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(.05, (now - last) / 1000 || 0), time = now / 1000; last = now;
-  if (running) arrived(L.tick(g, dt));
+  if (running) L.tick(g, dt).forEach(arrived);
   for (const id of view.keys()) if (!g.pieces.some(p => p.id === id)) view.delete(id);
 
   const j = calm ? 0 : shake; shake = Math.max(0, shake - dt * 16);
@@ -237,6 +261,7 @@ function frame(now) {
   box('#14636b', -9, 33, W + 18, 8);
   for (let i = 0; i < 12; i++) box(i % 2 ? '#2b8a8f' : '#5fb9b6', ((i * 23 + (calm ? 0 : time * (i % 2 ? 4 : 7))) % (W + 12)) - 8, 33 + i % 3 * 2, 8, 1);
   ctx.drawImage(back, 0, 0);
+  for (const [x, y] of g.holes) ctx.drawImage(hole, px(x), py(y));
 
   // belt: crates ride left, and the first one drops into the dock
   const target = g.wait; beltShown += target < beltShown - .3 ? (target - beltShown) * Math.min(1, dt * 14) : target - beltShown;
@@ -252,12 +277,33 @@ function frame(now) {
   if (hurry) { ctx.globalAlpha = .25 + (calm ? 0 : .2 * Math.sin(time * 14)); box('#ff5a3c', geo.x, geo.dock, g.rules.size * Q, 2 * Q); ctx.globalAlpha = 1; }
 
   if (drag?.moved && L.absCells(drag.p).some(c => c[1] === g.rules.size)) { ctx.globalAlpha = .6; box('#ffd23f', px(g.rules.size - 2) - 2, geo.chute + Q, 36, 3); ctx.globalAlpha = 1; }
+  const rich = g.coins >= g.rules.repairCost; // what is in the scrap bank, and what it could patch
+  ctx.textAlign = 'left'; ctx.font = '700 9px "Pixelify Sans",monospace';
+  const cx = px(g.rules.size - 2), cy = geo.chute, tally = `${g.coins}/${g.rules.repairCost}`;
+  box('#150f18', cx, cy + 3, 32, 14); box('#a8702a', cx + 2, cy + 6, 7, 7); box('#ffd23f', cx + 3, cy + 6, 5, 6); box('#fff4dc', cx + 4, cy + 7, 1, 3);
+  ctx.fillStyle = rich ? '#ffd23f' : '#fff4dc'; ctx.fillText(tally, cx + 11, cy + 13, 20);
+  if (rich && !drag) for (const [x, y] of g.holes) { ctx.globalAlpha = calm ? 1 : .6 + .4 * Math.sin(time * 5); box('#2a1f2d', px(x) + 4, py(y) + 6, 8, 4); box('#2a1f2d', px(x) + 6, py(y) + 4, 4, 8); box('#ffd23f', px(x) + 5, py(y) + 7, 6, 2); box('#ffd23f', px(x) + 7, py(y) + 5, 2, 6); ctx.globalAlpha = 1; }
+  const wet = drag?.moved && L.overHole(g, drag.p), chuting = drag?.moved && L.absCells(drag.p).some(c => c[1] === g.rules.size);
+  if (wet && !chuting) { // where it will end up if you let go here
+    const spot = L.restSpot(g, drag.p);
+    if (spot) { ctx.globalAlpha = .4; for (const [x, y] of L.cellsOf(drag.p)) box('#fff4dc', px(x + spot[0]) + 2, py(y + spot[1]) + 2, Q - 4, Q - 4); ctx.globalAlpha = 1; }
+  }
   for (const p of g.pieces) if (drag?.p !== p) crate(p, dt, time);
   for (const [x, y, dx, dy] of L.joints(g)) { // clamps where parts join
     const a = px(x + .5 + dx / 2), b = py(y + .5 + dy / 2), w = dx ? 4 : 10, h = dx ? 10 : 4;
     box('#2a1f2d', a - w / 2 - 1, b - h / 2 - 1, w + 2, h + 2); box('#ffd23f', a - w / 2, b - h / 2, w, h);
   }
   if (drag) crate(drag.p, dt, time);
+
+  if (g.shell) { // where the next shell will land, closing in
+    const [a, b] = g.shell.at, left = g.shell.left, x = px(a), y = py(b), o = calm ? 0 : Math.round(left / g.rules.shellWarning * 4);
+    ctx.globalAlpha = calm ? .3 : .22 + .18 * Math.sin(time * (left < 1.5 ? 22 : 10)); box('#ff3b2f', x, y, Q, Q); ctx.globalAlpha = 1;
+    for (const [sx, sy] of [[0,0],[1,0],[0,1],[1,1]]) {
+      const cx = x + (sx ? Q + o : -o), cy = y + (sy ? Q + o : -o), h = sx ? -1 : 1, v = sy ? -1 : 1;
+      for (const [c, t] of [['#2a1f2d', 1], ['#ff3b2f', 0]]) { box(c, Math.min(cx, cx + h * 6) - t, Math.min(cy, cy + v * 2) - t, 6 + 2 * t, 2 + 2 * t); box(c, Math.min(cx, cx + h * 2) - t, Math.min(cy, cy + v * 6) - t, 2 + 2 * t, 6 + 2 * t); }
+    }
+    if (left < .6) { const t = 1 - left / .6, sx = W * .62 + (x + 8 - W * .62) * t, sy = 20 + (y + 8 - 20) * t - Math.sin(t * Math.PI) * 14; box('#2a1f2d', sx - 4, sy - 4, 8, 8); box('#d86a8a', sx - 3, sy - 3, 6, 6); box('#fff4dc', sx - 2, sy - 2, 2, 2); }
+  }
 
   for (const f of flights) {
     f.t += dt * 1.5; const t = Math.min(1, f.t), e = t * t, tx = W * .62, x = f.x0 + (tx - f.x0) * e, y = f.y0 + (14 - f.y0) * e;
@@ -269,7 +315,7 @@ function frame(now) {
   for (const b of bits) { b.life -= dt; b.x += b.vx * dt; b.y += b.vy * dt; b.vx *= .96; b.vy *= .96; box(b.c, b.x, b.y, b.r, b.r); }
   bits = bits.filter(b => b.life > 0);
   ctx.textAlign = 'center'; ctx.font = '700 9px "Pixelify Sans",monospace'; ctx.lineWidth = 2.5; ctx.lineJoin = 'round'; ctx.strokeStyle = '#2a1f2d';
-  for (const w of words) { w.life -= dt; w.y -= dt * 9; ctx.globalAlpha = Math.min(1, w.life * 2.5); const x = Math.max(28, Math.min(W - 28, w.x)); ctx.strokeText(w.text, x, w.y); ctx.fillStyle = w.c; ctx.fillText(w.text, x, w.y); }
+  for (const w of words) { w.life -= dt; w.y -= dt * 9; ctx.globalAlpha = Math.min(1, w.life * 2.5); const x = Math.max(36, Math.min(W - 36, w.x)); ctx.strokeText(w.text, x, w.y); ctx.fillStyle = w.c; ctx.fillText(w.text, x, w.y); }
   ctx.globalAlpha = 1; words = words.filter(w => w.life > 0);
 }
 

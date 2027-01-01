@@ -32,6 +32,11 @@ export const RULES = {
   jamDamage: 3,
   ejectDamage: 2,
   extraBodyBonus: 5,
+  shellSeconds: 16,   // time between enemy shells, 0 for none
+  shellWarning: 4,    // how long the marker shows before a shell lands
+  shellDamage: 1,
+  coinsPerSquare: 1,  // scrap value
+  repairCost: 6,      // coins to patch one hole
 };
 
 const turn = ([x, y]) => [-y, x];
@@ -66,7 +71,7 @@ function refill(g) {
 
 export function newGame(rules = {}, seed = 1) {
   const r = { ...RULES, ...rules }, n = r.size;
-  const g = { rules: r, seed, t: 0, wait: 0, nextId: 1, pieces: [], belt: [], bag: [],
+  const g = { rules: r, seed, t: 0, wait: 0, nextId: 1, pieces: [], belt: [], bag: [], holes: [], coins: 0, shell: null, shellWait: 0,
     mine: r.myHull, theirs: r.theirHull, over: null, stats: { scrapped: 0, jams: 0, launched: 0, best: 0 } };
   add(g, 'junkCorner', 0, n - 2);
   add(g, 'bodyTank', 3, n - 3);
@@ -84,12 +89,44 @@ const inChute = (g, x, y) => y === g.rules.size && x >= g.rules.size - CHUTE && 
 
 export function fits(g, p, x, y, r = p.r, chute = true) {
   const n = g.rules.size;
-  const taken = new Set(g.pieces.filter(q => q.id !== p.id).flatMap(q => absCells(q).map(c => c.join())));
+  const taken = new Set(g.pieces.filter(q => q.id !== p.id).flatMap(absCells).map(c => c.join()));
   return cellsOf(p, r).every(([a, b]) => {
     a += x; b += y;
     const inside = a >= 0 && a < n && b >= -DOCK && b < n;
     return (inside || (chute && inChute(g, a, b))) && !taken.has(a + ',' + b);
   });
+}
+
+// Crates can be carried over holes but not left there.
+export const overHole = (g, p, x = p.x, y = p.y, r = p.r) => cellsOf(p, r).some(([a, b]) => isHole(g, a + x, b + y));
+
+// The nearest spot a let-go crate can rest, by the squares it would slide through. Null if there is none.
+export function restSpot(g, p) {
+  const seen = new Set([p.x + ',' + p.y]), queue = [[p.x, p.y]];
+  for (const [x, y] of queue) {
+    if (!overHole(g, p, x, y) && fits(g, p, x, y, p.r, false)) return [x, y];
+    for (const [dx, dy] of [[0,1],[1,0],[-1,0],[0,-1]]) {
+      const k = (x + dx) + ',' + (y + dy);
+      if (!seen.has(k) && fits(g, p, x + dx, y + dy)) { seen.add(k); queue.push([x + dx, y + dy]); }
+    }
+  }
+  return null;
+}
+
+// Let go of a crate: it slides to the nearest solid floor, or sinks if there is none.
+export function settle(g, p) {
+  const spot = restSpot(g, p);
+  if (!spot) { remove(g, p); return 'sank'; }
+  const moved = spot[0] !== p.x || spot[1] !== p.y;
+  [p.x, p.y] = spot;
+  return moved ? 'moved' : 'stayed';
+}
+
+export function repair(g, x, y) {
+  if (!isHole(g, x, y) || g.coins < g.rules.repairCost) return false;
+  g.coins -= g.rules.repairCost;
+  g.holes = g.holes.filter(h => !(h[0] === x && h[1] === y));
+  return true;
 }
 
 // Slide p towards (tx, ty), one square at a time. Returns the squares it went through.
@@ -118,12 +155,13 @@ export function slide(g, p, tx, ty) {
 }
 
 // Quarter turn around the touched square, nudging by one square if that is what it takes.
-export function rotate(g, p, cx, cy) {
+// Only a crate in the hand may end up over a hole.
+export function rotate(g, p, cx, cy, held = false) {
   const [rx, ry] = turn([cx - p.x, cy - p.y]);
   const r = (p.r + 1) & 3;
   for (const [kx, ky] of [[0,0],[0,-1],[-1,0],[1,0],[0,1]]) {
     const x = cx - rx + kx, y = cy - ry + ky;
-    if (fits(g, p, x, y, r, false)) { Object.assign(p, { x, y, r }); return true; }
+    if (fits(g, p, x, y, r, false) && (held || !overHole(g, p, x, y, r))) { Object.assign(p, { x, y, r }); return true; }
   }
   return false;
 }
@@ -131,8 +169,10 @@ export function rotate(g, p, cx, cy) {
 export function dropIntoChute(g, p) {
   if (!absCells(p).some(([x, y]) => inChute(g, x, y))) return false;
   remove(g, p);
+  const coins = SHAPES[p.shape].cells.length * g.rules.coinsPerSquare;
+  g.coins += coins;
   g.stats.scrapped++;
-  return true;
+  return coins;
 }
 
 function remove(g, p) { g.pieces = g.pieces.filter(q => q.id !== p.id); }
@@ -140,6 +180,37 @@ function remove(g, p) { g.pieces = g.pieces.filter(q => q.id !== p.id); }
 export function eject(g, p) {
   remove(g, p);
   hurt(g, g.rules.ejectDamage);
+}
+
+export const isHole = (g, x, y) => g.holes.some(h => h[0] === x && h[1] === y);
+
+function pickHole(g, emptyOnly) {
+  const spots = [];
+  for (let y = 0; y < g.rules.size; y++) for (let x = 0; x < g.rules.size; x++)
+    if (!isHole(g, x, y) && !(emptyOnly && pieceAt(g, x, y))) spots.push([x, y]);
+  return spots.length ? pick(g, spots) : null;
+}
+
+// A shell smashes whatever crate it lands on and takes the floor with it.
+export function land(g) {
+  const [x, y] = g.shell.at, smashed = pieceAt(g, x, y) || null;
+  g.shell = null;
+  if (smashed) remove(g, smashed);
+  const holed = !isHole(g, x, y);
+  if (holed) g.holes.push([x, y]);
+  hurt(g, g.rules.shellDamage);
+  return { shell: [x, y], smashed, holed };
+}
+
+function tickShell(g, dt) {
+  if (g.shell) return (g.shell.left -= dt) <= 0 ? land(g) : null;
+  if (!g.rules.shellSeconds) return null;
+  g.shellWait += dt;
+  if (g.shellWait < g.rules.shellSeconds - g.rules.shellWarning) return null;
+  g.shellWait = 0;
+  const n = g.rules.size;
+  g.shell = { at: pickHole(g) || [Math.floor(rand(g) * n), Math.floor(rand(g) * n)], left: g.rules.shellWarning };
+  return { aimed: g.shell.at };
 }
 
 function hurt(g, n) {
@@ -162,7 +233,7 @@ export function joints(g) {
   return out;
 }
 
-// A missile is a nose, one or more bodies, then an engine, joined in a line.
+// A missile is a nose, one or more bodies, then an engine, joined in a line on solid floor.
 export function missiles(g) {
   const out = [];
   for (const nose of g.pieces.filter(p => SHAPES[p.shape].kind === 'nose')) {
@@ -175,7 +246,7 @@ export function missiles(g) {
       const kind = SHAPES[j.q.shape].kind;
       if (kind === 'engine') {
         const bodies = chain.length - 2;
-        if (bodies > 0) out.push({ ids: chain.map(p => p.id),
+        if (bodies > 0 && !chain.some(p => overHole(g, p))) out.push({ ids: chain.map(p => p.id),
           damage: chain.reduce((s, p) => s + SHAPES[p.shape].cells.length, 0) + g.rules.extraBodyBonus * (bodies - 1) });
         break;
       }
@@ -201,18 +272,21 @@ export function launch(g) {
 export const beltTime = g => g.rules.beltSeconds * Math.max(g.rules.fastest, 1 - g.t / g.rules.rampSeconds);
 export const dockBusy = g => g.pieces.some(p => absCells(p).some(c => c[1] < 0));
 
-// Bring the next crate in now. With the dock blocked it jams and dents your hull.
+// Bring the next crate in now. With the dock blocked it jams, dents your hull and holes an empty square.
 export function deliver(g) {
   g.wait = 0;
-  if (dockBusy(g)) { g.stats.jams++; hurt(g, g.rules.jamDamage); return { jam: true }; }
+  if (dockBusy(g)) { g.stats.jams++; hurt(g, g.rules.jamDamage); const hole = pickHole(g, true); if (hole) g.holes.push(hole); return { jam: true, hole }; }
   const piece = add(g, g.belt.shift(), 0, -DOCK);
   refill(g);
   return { piece };
 }
 
+// Returns what happened, in order.
 export function tick(g, dt) {
-  if (g.over) return null;
+  if (g.over) return [];
   g.t += dt;
   g.wait += dt / beltTime(g);
-  return g.wait >= 1 ? deliver(g) : null;
+  const events = [tickShell(g, dt)];
+  if (g.wait >= 1 && !g.over) events.push(deliver(g));
+  return events.filter(Boolean);
 }

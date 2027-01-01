@@ -24,7 +24,7 @@ test('walls hold, and only the chute opens below', () => {
   L.slide(g, p, -5, 2); assert.equal(p.x, 0);
   L.slide(g, p, 0, 9);  assert.equal(p.y === 6 ? p.x >= 4 : p.y === 5, true);
   L.slide(g, p, 5, 9);  assert.deepEqual([p.x, p.y], [5, 6]);
-  assert.equal(L.dropIntoChute(g, p), true);
+  assert.equal(L.dropIntoChute(g, p), 1); // one coin per square
   assert.equal(g.pieces.length, 0);
 });
 
@@ -87,4 +87,78 @@ test('the belt speeds up but has a floor', () => {
   const g = empty(), a = L.beltTime(g);
   g.t = 1e5;
   assert.ok(L.beltTime(g) < a && L.beltTime(g) >= a * 0.55 - 1e-9);
+});
+
+test('crates pass over holes but come to rest on solid floor', () => {
+  const g = empty(), p = L.add(g, 'bodySlim', 0, 0);
+  g.holes = [[2, 0], [3, 0], [3, 1]];
+  const path = L.slide(g, p, 5, 0);
+  assert.deepEqual(path, [[1,0],[2,0],[3,0],[4,0],[5,0]]);
+  L.slide(g, p, 3, 0);
+  assert.equal(L.overHole(g, p), true);
+  assert.equal(L.settle(g, p), 'moved');
+  assert.equal(L.overHole(g, p), false);
+  assert.equal(L.settle(g, p), 'stayed');
+});
+
+test('crates still block crates, even out over the holes', () => {
+  const g = empty(), p = L.add(g, 'engineTiny', 0, 0);
+  for (let y = 0; y < 6; y++) { g.holes.push([1, y]); L.add(g, 'engineTiny', 2, y); }
+  L.slide(g, p, 2, 0);
+  assert.deepEqual([p.x, p.y], [1, 0]);
+});
+
+test('a resting crate will not turn onto a hole, a held one will', () => {
+  const g = empty(), p = L.add(g, 'bodySlim', 2, 2);
+  for (let y = 0; y < 6; y++) for (const x of [0, 1, 3, 4]) g.holes.push([x, y]);
+  assert.equal(L.rotate(g, p, 2, 2), false);
+  assert.equal(L.rotate(g, p, 2, 2, true), true);
+});
+
+test('with no floor left a crate can still reach the chute, and with nowhere to rest it sinks', () => {
+  const g = empty(), p = L.add(g, 'junkBox', 0, -2);
+  for (let y = 0; y < 6; y++) for (let x = 0; x < 6; x++) g.holes.push([x, y]);
+  L.slide(g, p, 4, 5);
+  assert.equal(L.dropIntoChute(g, p), 4);
+  assert.equal(g.coins, 4);
+  const q = L.add(g, 'engineTiny', 3, 3);
+  for (const [x, y] of [[2,3],[4,3],[3,2],[3,4]]) L.add(g, 'engineTiny', x, y);
+  assert.equal(L.settle(g, q), 'sank');
+});
+
+test('repairs cost coins', () => {
+  const g = empty();
+  g.holes = [[1, 1]]; g.coins = 5;
+  assert.equal(L.repair(g, 1, 1), false);
+  g.coins = 8;
+  assert.equal(L.repair(g, 1, 1), true);
+  assert.deepEqual([g.coins, g.holes.length], [2, 0]);
+});
+
+test('a missile held out over a hole is not ready', () => {
+  const g = empty();
+  L.add(g, 'noseSlim', 0, 0); L.add(g, 'bodySlim', 0, 2); L.add(g, 'engineTiny', 0, 4);
+  assert.equal(L.missiles(g).length, 1);
+  g.holes = [[0, 4]];
+  assert.equal(L.missiles(g).length, 0);
+});
+
+test('a shell warns first, then smashes the crate it lands on', () => {
+  const g = empty({ beltSeconds: 1e6 });
+  let e = [];
+  while (!e.length) e = L.tick(g, .1);
+  const [x, y] = e[0].aimed;
+  L.add(g, 'engineTiny', x, y);
+  e = L.tick(g, 3.5); assert.equal(e.length, 0);
+  e = L.tick(g, 1);
+  assert.equal(e[0].smashed.shape, 'engineTiny');
+  assert.deepEqual(g.holes, [[x, y]]);
+  assert.equal(g.pieces.length, 0);
+  assert.equal(g.mine, 19);
+});
+
+test('shells can be turned off', () => {
+  const g = empty({ shellSeconds: 0, beltSeconds: 1e6 });
+  for (let i = 0; i < 1000; i++) L.tick(g, 1);
+  assert.equal(g.holes.length, 0);
 });

@@ -85,6 +85,14 @@ export const enemy = (() => {
   return c;
 })();
 
+export const hole = (() => { // sea where the floor used to be
+  const c = canvas(Q, Q), x = c.getContext('2d');
+  rect(x, '#1c1420', 0, 0, Q, Q); rect(x, '#14636b', 2, 3, 12, 11); rect(x, '#14636b', 4, 2, 7, 13); rect(x, '#0d4249', 3, 3, 10, 2);
+  rect(x, '#5fb9b6', 4, 8, 4, 1); rect(x, '#2b8a8f', 8, 11, 4, 1); rect(x, '#2b8a8f', 9, 7, 3, 1);
+  [[0,0,4,2],[12,0,4,3],[0,12,3,4],[13,13,3,3],[7,0,3,2],[0,6,2,3],[14,7,2,3]].forEach(a => rect(x, '#6f5873', ...a));
+  return c;
+})();
+
 // The still parts of the scene: hull, belt housing, dock, hold and chute. n: hold size.
 export function backdrop(n, G) {
   const c = canvas(G.w, G.h), x = c.getContext('2d'), W = n * Q, hull = '#b23a2e', lit = '#d8604a', deep = '#7c2428', ink = '#2a1f2d';

@@ -2,14 +2,17 @@
 
 A frantic pixel art puzzle game: build missiles in a cargo hold that is far too small, and sink the other ship before your own hull gives out.
 
-This is the first prototype. It has one hold and an enemy that doesn't fire back, to find out whether shuffling crates feels good.
+This is the first prototype. It has one hold, and an enemy that lobs shells on a timer, to find out whether shuffling crates feels good.
 
 ## Play
 
 - Drag a crate to slide it, and tap to turn it. While dragging, a second finger, the mouse wheel or `R` turns it.
 - Join a nose, one or more bodies and an engine in a line, then launch (or press space).
-- Drag junk into the chute at the bottom right and let go.
+- Drag junk into the chute at the bottom right and let go. It pays a coin per square.
 - Clear the top dock before the next crate lands, or it dents your hull.
+- Enemy shells mark a square, then smash the crate on it and hole the floor. Jams hole a square too.
+- Carry crates over holes, but not past other crates. Let go over a hole and the crate slides to the nearest solid floor.
+- Tap a hole to patch it with coins.
 - Tap the belt to bring the next crate early.
 - Eject destroys any crate, at a cost to your hull.
 
@@ -41,6 +44,6 @@ Uses Node's built-in test runner.
 
 ## Next
 
-1. A bot that builds and fires back
-2. Coins and upgrades, shields, balance
+1. A bot that builds its own missiles, in place of the timed shells
+2. Upgrades to buy with coins, shields, balance
 3. Online 1v1 by invite link
