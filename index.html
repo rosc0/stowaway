@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Stowaway</title>
+<meta name="claude:search" content="Stowaway is a frantic pixel art puzzle game. Crates arrive by conveyor into a tiny ship's cargo hold; you drag to slide them, tap to turn them, join a nose, body and engine into a missile, and launch it at an enemy ship. Unwanted crates go down a scrap chute. Single player prototype with tuning sliders, in the spirit of sokoban and sliding block puzzles.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&display=swap">
+<style>
+:root{color-scheme:light;--sky:#8fd3d6;--sea:#14636b;--hull:#b23a2e;--dark:#2a1f2d;--pale:#fff4dc;--go:#ffd23f}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+body{background:linear-gradient(var(--sky) var(--horizon,15%),var(--sea) var(--horizon,15%));color:var(--dark);font:500 17px/1.4 "Pixelify Sans",ui-monospace,monospace;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;display:grid;justify-items:center}
+#stage{position:relative;touch-action:none}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+button{font:inherit;font-weight:700;color:var(--dark);background:var(--pale);border:0;border-radius:3px;min-height:44px;padding:4px 14px;cursor:pointer;box-shadow:inset 0 -4px #0003}
+button:active{transform:translateY(2px)}button:focus-visible,input:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+.hull{position:absolute;top:6px;width:36%;font-size:15px;line-height:1.15;font-weight:700}
+.hull i{display:block;height:9px;background:#0004;margin-top:3px}.hull b{display:block;height:100%;width:100%;background:var(--hull);transition:width .25s}
+#me{left:8px}#them{right:8px;text-align:right}#them b{margin-left:auto;background:#4b3a86}
+#menu{position:absolute;top:2px;left:50%;translate:-50% 0;background:none;box-shadow:none;font-size:18px;min-width:60px}
+#ctl{position:absolute;display:flex;gap:5px}
+#ctl button{height:100%;padding:0 4px;min-height:0;font-size:16px;line-height:1}
+#fire{flex:1.7}#fire:disabled{background:#5b4a5c;color:#d9c9d6;cursor:default}#fire:not(:disabled){background:var(--go);font-size:20px}
+#eject{flex:1}#eject[aria-pressed=true]{background:#ff6a4d}
+dialog{border:0;padding:20px;width:min(340px,calc(100vw - 32px));max-height:calc(100% - 24px);overflow:auto;background:var(--pale);color:var(--dark);border-radius:4px;box-shadow:0 0 0 4px var(--dark)}
+dialog::backdrop{background:#14252bb0}
+h1,h2{margin:0 0 8px;font-size:38px;line-height:1.05}h2{font-size:30px}
+p,ul{margin:0 0 14px}ul{padding-left:20px}li{margin-bottom:5px}
+dialog button{width:100%;margin-top:8px;background:#e6d5b5}dialog .go{background:var(--hull);color:#fff}
+label{display:block;margin-top:10px}label span{float:right;font-weight:700}input[type=range]{width:100%;height:32px;accent-color:var(--hull)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head>
+<body>
+<main id="stage">
+  <canvas id="c" aria-label="Cargo hold. Drag crates to slide them, tap to turn them."></canvas>
+  <div class="hull" id="me"><span>You</span><i><b></b></i></div>
+  <button id="menu" aria-label="Pause and settings">Pause</button>
+  <div class="hull" id="them"><span>Enemy</span><i><b></b></i></div>
+  <div id="ctl"><button id="fire" disabled>Launch</button><button id="eject" aria-pressed="false">Eject</button></div>
+</main>
+
+<dialog id="intro">
+  <h1>Stowaway</h1>
+  <ul>
+    <li>Drag a crate to slide it. Tap to turn it.</li>
+    <li>Join a red nose, a white body and a blue engine in a line, then launch.</li>
+    <li>Push junk into the chute, bottom right.</li>
+    <li>Clear the top dock before the next crate lands, or it dents your hull.</li>
+    <li>In a hurry? Tap the belt for the next crate.</li>
+  </ul>
+  <button class="go" id="start">Start</button>
+</dialog>
+
+<dialog id="pause">
+  <h2>Paused</h2>
+  <label for="beltSeconds">Seconds between crates <span></span></label><input type="range" id="beltSeconds" min="3" max="15" step="0.5">
+  <label for="size">Hold size <span></span></label><input type="range" id="size" min="5" max="7" step="1">
+  <label for="junkPerBag">Junk per four parts <span></span></label><input type="range" id="junkPerBag" min="0" max="5" step="1">
+  <p style="font-size:15px;margin-top:6px">Hold size applies from the next match.</p>
+  <button class="go" id="resume">Resume</button>
+  <button id="sound">Sound: on</button>
+  <button id="restart">New match</button>
+</dialog>
+
+<dialog id="end"><h2></h2><p></p><button class="go" id="again">Play again</button><button id="tune">Change settings</button></dialog>
+
+<script type="module" src="game.js"></script>
+</body></html>

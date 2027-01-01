@@ -1,0 +1,46 @@
+# Stowaway
+
+A frantic pixel art puzzle game: build missiles in a cargo hold that is far too small, and sink the other ship before your own hull gives out.
+
+This is the first prototype. It has one hold and an enemy that doesn't fire back, to find out whether shuffling crates feels good.
+
+## Play
+
+- Drag a crate to slide it, and tap to turn it. While dragging, a second finger, the mouse wheel or `R` turns it.
+- Join a nose, one or more bodies and an engine in a line, then launch (or press space).
+- Drag junk into the chute at the bottom right and let go.
+- Clear the top dock before the next crate lands, or it dents your hull.
+- Tap the belt to bring the next crate early.
+- Eject destroys any crate, at a cost to your hull.
+
+## Run it
+
+There is no build step and nothing to install. The page uses JavaScript modules, so it needs a local server:
+
+```
+npm start
+```
+
+Then open http://localhost:8000. `npm start` uses Python 3; any static file server works.
+
+## Test
+
+```
+npm test
+```
+
+Uses Node's built-in test runner.
+
+## Files
+
+- `logic.js`: the rules, as plain functions on a JSON game state. Balance numbers are in `RULES`, crate shapes in `SHAPES`.
+- `logic.test.js`: tests for the rules.
+- `sprites.js`: the pixel art, drawn in code.
+- `game.js`: drawing, touch, sound and screens.
+- `index.html`: the page, its styles and the menus.
+
+## Next
+
+1. A bot that builds and fires back
+2. Coins and upgrades, shields, balance
+3. Online 1v1 by invite link

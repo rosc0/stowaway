@@ -1,0 +1,286 @@
+// Drawing, touch, sound and screens. The rules are in logic.js, the art in sprites.js.
+import * as L from './logic.js';
+import { Q, sprite, rocket, enemy, backdrop } from './sprites.js';
+
+const $ = id => document.getElementById(id);
+const stage = $('stage'), cv = $('c'), ctx = cv.getContext('2d');
+const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+const KEYS = ['beltSeconds', 'size', 'junkPerBag'];
+let tune = { beltSeconds: L.RULES.beltSeconds, size: L.RULES.size, junkPerBag: L.RULES.junkPerBag, sound: true };
+try { Object.assign(tune, JSON.parse(localStorage.getItem('stowaway-tune') || '{}')); } catch {}
+const keep = () => { try { localStorage.setItem('stowaway-tune', JSON.stringify(tune)); } catch {} };
+
+let g, geo, back, scale = 3, running = false;
+let view = new Map();       // crate id -> where it is drawn, as it catches up with the rules
+let drag = null, ejecting = false, bits = [], flights = [], words = [], shake = 0, beltShown = 0, shownTheirs = 0, ready = [];
+
+function begin(saved) {
+  g = saved || L.newGame({ beltSeconds: tune.beltSeconds, size: tune.size, junkPerBag: tune.junkPerBag }, Date.now() | 0);
+  view = new Map(); bits = []; flights = []; words = []; drag = null; shake = 0; beltShown = g.wait; shownTheirs = g.theirs;
+  setEject(false); layout(); changed();
+}
+
+// ---- layout, in art pixels
+function layout() {
+  const n = g.rules.size, belt = 42, dock = belt + 18, hold = dock + 2 * Q, chute = hold + n * Q;
+  geo = { w: n * Q + 20, x: 10, belt, dock, hold, chute, h: chute + Q + 3 };
+  back = backdrop(n, geo);
+  const k = Math.min(innerWidth / geo.w, innerHeight / geo.h, 5.5);
+  stage.style.width = geo.w * k + 'px'; stage.style.height = geo.h * k + 'px';
+  document.body.style.setProperty('--horizon', 32 * k + 'px');
+  cv.width = Math.round(geo.w * k * Math.min(devicePixelRatio || 1, 3)); cv.height = Math.round(cv.width * geo.h / geo.w);
+  scale = cv.width / geo.w;
+  Object.assign($('ctl').style, { left: geo.x * k + 'px', width: ((n - 2) * Q - 5) * k + 'px', top: (chute + 3.5) * k + 'px', height: 14 * k + 'px' });
+}
+addEventListener('resize', layout);
+
+const px = x => geo.x + x * Q, py = y => geo.hold + y * Q;
+
+function changed() {
+  ready = L.missiles(g);
+  const dmg = ready.reduce((s, m) => s + m.damage, 0);
+  $('fire').disabled = !dmg; $('fire').textContent = dmg ? `Launch ${dmg}` : 'Launch';
+  bar('me', 'You', g.mine, g.rules.myHull); bar('them', 'Enemy', shownTheirs, g.rules.theirHull);
+}
+function bar(id, name, v, max) { $(id).firstElementChild.textContent = `${name} ${v}`; $(id).querySelector('b').style.width = v / max * 100 + '%'; }
+
+// ---- sound
+let ac;
+function beep(f, to, t = .08, type = 'square', vol = .05, wait = 0) {
+  if (!tune.sound || !ac) return;
+  const o = ac.createOscillator(), a = ac.createGain(), s = ac.currentTime + wait;
+  o.type = type; o.frequency.setValueAtTime(f, s); o.frequency.exponentialRampToValueAtTime(to, s + t);
+  a.gain.setValueAtTime(vol, s); a.gain.exponentialRampToValueAtTime(.0001, s + t);
+  o.connect(a).connect(ac.destination); o.start(s); o.stop(s + t);
+}
+const wake = () => { try { ac ||= new AudioContext(); ac.resume(); } catch {} };
+const SFX = {
+  step: () => beep(150, 110, .03, 'triangle', .07), turn: () => beep(330, 500, .06), stuck: () => beep(120, 90, .1, 'sawtooth'),
+  land: () => beep(110, 55, .12, 'triangle', .16), scrap: () => { beep(500, 90, .18, 'sawtooth'); beep(880, 1320, .08, 'square', .04, .12); },
+  link: () => { beep(520, 520, .07); beep(780, 780, .12, 'square', .05, .07); }, launch: () => beep(90, 900, .6, 'sawtooth', .06),
+  boom: () => { beep(160, 30, .5, 'sawtooth', .14); beep(70, 25, .6, 'square', .08); },
+};
+
+// ---- effects
+function puff(x, y, n, cols, v = 30) {
+  for (let i = 0; i < n; i++) { const a = Math.random() * 6.3, s = Math.random() * v; bits.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: .3 + Math.random() * .5, c: cols[i % cols.length], r: 1 + Math.random() * 3 | 0 }); }
+}
+const say = (text, x, y, c = '#fff4dc') => words.push({ text, x, y, c, life: 1.1 });
+const middle = p => { const c = L.absCells(p); return [px(c.reduce((s, a) => s + a[0], 0) / c.length + .5), py(c.reduce((s, a) => s + a[1], 0) / c.length + .5)]; };
+
+// ---- events from the rules
+function arrived(e) {
+  if (!e) return;
+  if (e.jam) {
+    shake = 6; SFX.boom(); say(`Jammed! -${g.rules.jamDamage}`, geo.w / 2, geo.dock + 10, '#ffd23f');
+    puff(geo.x + 16, geo.dock + 2, 16, ['#ff7a2f', '#ffd23f', '#6b5c62']);
+  } else { view.set(e.piece.id, { x: 0, y: -3.1, spin: 0, path: [[0, -2]], rate: 14 }); SFX.land(); }
+  changed(); finish();
+}
+function fire() {
+  if (!running || !ready.length) return;
+  for (const m of ready) {
+    const ps = m.ids.map(id => g.pieces.find(p => p.id === id)), mid = ps.map(middle);
+    mid.forEach(([x, y]) => puff(x, y, 10, ['#fff4dc', '#c9b9b2', '#ffd23f'], 45));
+    flights.push({ x: mid[0][0], y: mid[0][1], x0: mid[0][0], y0: mid[0][1], t: 0, damage: m.damage });
+  }
+  if (drag && ready.some(m => m.ids.includes(drag.p.id))) drag = null;
+  L.launch(g); SFX.launch(); changed(); finish();
+}
+function hit(f) {
+  shownTheirs = Math.max(g.theirs, shownTheirs - f.damage); shake = 4; SFX.boom();
+  puff(geo.w * .62, 24, 26, ['#ff7a2f', '#ffd23f', '#fff4dc', '#6b5c62'], 40); say('-' + f.damage, geo.w * .62, 22, '#b23a2e'); changed();
+}
+function finish() {
+  if (!g.over || !running) return;
+  running = false; drag = null;
+  setTimeout(() => {
+    const s = g.stats, m = Math.floor(g.t / 60), sec = String(Math.floor(g.t % 60)).padStart(2, '0');
+    $('end').querySelector('h2').textContent = g.over === 'won' ? 'You sank them' : 'Your hull gave out';
+    $('end').querySelector('p').textContent = `${m}:${sec} on the clock. Missiles launched: ${s.launched}. Biggest hit: ${s.best}. Crates scrapped: ${s.scrapped}. Belt jams: ${s.jams}.`;
+    open('end');
+  }, 1400);
+}
+
+// ---- touch and mouse
+function at(e) { const b = cv.getBoundingClientRect(), k = geo.w / b.width; const ax = (e.clientX - b.left) * k, ay = (e.clientY - b.top) * k; return { ax, ay, x: (ax - geo.x) / Q, y: (ay - geo.hold) / Q }; }
+function nearest(x, y) { // a thumb is allowed to miss by a bit
+  const p = L.pieceAt(g, Math.floor(x), Math.floor(y));
+  if (p) return { p, c: [Math.floor(x), Math.floor(y)] };
+  let best = null, d = .55;
+  for (const q of g.pieces) for (const c of L.absCells(q)) { const e = Math.hypot(Math.max(c[0] - x, 0, x - c[0] - 1), Math.max(c[1] - y, 0, y - c[1] - 1)); if (e < d) { d = e; best = { p: q, c }; } }
+  return best;
+}
+function turnPiece(p, c) {
+  const from = { x: p.x, y: p.y }, v = look(p), before = ready.length;
+  if (L.rotate(g, p, ...c)) { v.spin -= Math.PI / 2; v.pivot = c.map(n => n + .5); v.x = p.x; v.y = p.y; v.path = []; SFX.turn(); linked(before); }
+  else { v.wob = .25; SFX.stuck(); }
+  return from;
+}
+function linked(before) { changed(); if (ready.length > before) { SFX.link(); for (const id of ready.at(-1).ids) puff(...middle(g.pieces.find(p => p.id === id)), 6, ['#ffd23f', '#fff4dc']); } }
+
+cv.addEventListener('pointerdown', e => {
+  wake(); e.preventDefault();
+  if (!running) return;
+  if (drag) { if (e.pointerId !== drag.id) turnHeld(); return; } // second finger turns the crate you hold
+  const a = at(e);
+  if (a.ay > geo.belt - 2 && a.ay < geo.dock && !L.dockBusy(g)) return arrived(L.deliver(g));
+  const hitp = nearest(a.x, a.y);
+  if (!hitp) return;
+  if (ejecting) { const m = middle(hitp.p); L.eject(g, hitp.p); puff(...m, 24, ['#ff7a2f', '#ffd23f', '#6b5c62'], 50); say(`-${g.rules.ejectDamage} hull`, ...m); shake = 4; SFX.boom(); setEject(false); changed(); finish(); return; }
+  if (e.button === 2) return turnPiece(hitp.p, hitp.c);
+  cv.setPointerCapture(e.pointerId);
+  drag = { id: e.pointerId, ...hitp, sx: a.x, sy: a.y, px: hitp.p.x, py: hitp.p.y, cx: e.clientX, cy: e.clientY, moved: false, fx: a.x, fy: a.y };
+});
+cv.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const a = at(e); drag.fx = a.x; drag.fy = a.y;
+  if (!drag.moved && Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) < 7) return;
+  drag.moved = true; follow();
+});
+function follow() {
+  const { p } = drag, n = g.rules.size, before = ready.length;
+  const tx = drag.px + drag.fx - drag.sx, ty = Math.min(drag.py + drag.fy - drag.sy, n + 1);
+  const path = L.slide(g, p, tx, ty);
+  if (path.length) { look(p).path.push(...path); look(p).rate = 0; SFX.step(); linked(before); }
+  drag.lean = [tx - p.x, ty - p.y];
+}
+function turnHeld() {
+  const c = [drag.c[0] + drag.p.x - drag.px, drag.c[1] + drag.p.y - drag.py];
+  turnPiece(drag.p, c);
+  Object.assign(drag, { c, px: drag.p.x, py: drag.p.y, sx: drag.fx, sy: drag.fy, moved: true, lean: null });
+}
+function letGo(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const { p, c, moved } = drag; drag = null;
+  if (!moved) { if (e.type === 'pointerup') turnPiece(p, c); return; }
+  const m = middle(p);
+  if (L.dropIntoChute(g, p)) { puff(m[0], geo.chute + 4, 18, ['#b18f63', '#c9c2cf', '#ffd23f'], 45); say('Scrapped', m[0] - 8, geo.chute - 4); SFX.scrap(); shake = 2; changed(); }
+}
+cv.addEventListener('pointerup', letGo); cv.addEventListener('pointercancel', letGo);
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('wheel', e => { if (drag && Date.now() - (drag.w || 0) > 180) { drag.w = Date.now(); turnHeld(); } }, { passive: true });
+addEventListener('keydown', e => {
+  if (e.key === 'Escape' && running) { e.preventDefault(); pause(); }
+  if (!running || e.repeat) return;
+  if (e.key === 'r' && drag) turnHeld();
+  if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); fire(); }
+});
+
+// ---- screens
+function open(id) { for (const d of document.querySelectorAll('dialog')) if (d.open) d.close(); $(id).showModal(); }
+function play() { for (const d of document.querySelectorAll('dialog')) if (d.open) d.close(); running = !g.over; }
+function pause() { running = false; drag = null; $('resume').hidden = !!g.over; open('pause'); }
+function setEject(on) { ejecting = on; $('eject').setAttribute('aria-pressed', on); $('eject').textContent = on ? 'Pick one' : 'Eject'; }
+$('start').onclick = () => { wake(); play(); };
+$('resume').onclick = play;
+$('menu').onclick = () => running && pause();
+$('tune').onclick = pause;
+$('restart').onclick = $('again').onclick = () => { wake(); begin(); play(); };
+$('fire').onclick = fire;
+$('eject').onclick = () => running && setEject(!ejecting);
+$('sound').onclick = () => { tune.sound = !tune.sound; keep(); labels(); };
+for (const d of document.querySelectorAll('dialog')) d.addEventListener('cancel', e => { e.preventDefault(); if (d.id === 'pause' && !g.over) play(); });
+function labels() { for (const k of KEYS) { $(k).value = tune[k]; document.querySelector(`[for=${k}] span`).textContent = tune[k]; } $('sound').textContent = 'Sound: ' + (tune.sound ? 'on' : 'off'); }
+for (const k of KEYS) $(k).oninput = () => { tune[k] = +$(k).value; if (k !== 'size') g.rules[k] = tune[k]; keep(); labels(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden && running) pause(); });
+
+// ---- drawing
+function look(p) { let v = view.get(p.id); if (!v) view.set(p.id, v = { x: p.x, y: p.y, spin: 0, path: [], rate: 0 }); return v; }
+function chase(p, v, dt) {
+  let go = dt * (v.rate || 34 + v.path.length * 8);
+  while (v.path.length && go > 0) {
+    const [x, y] = v.path[0], d = Math.hypot(x - v.x, y - v.y);
+    if (d <= go) { v.x = x; v.y = y; go -= d; v.path.shift(); } else { v.x += (x - v.x) / d * go; v.y += (y - v.y) / d * go; go = 0; }
+  }
+  let x = v.x, y = v.y; // the held crate leans after the finger, if there is room that way
+  const l = drag?.p === p && !v.path.length && drag.lean;
+  const want = [0, 0];
+  if (l) { const i = Math.abs(l[0]) > Math.abs(l[1]) ? 0 : 1, s = Math.sign(l[i]), open = L.fits(g, p, p.x + (i ? 0 : s), p.y + (i ? s : 0)); want[i] = s * Math.min(Math.abs(l[i]), open ? .5 : .06); }
+  v.lx = (v.lx || 0) + (want[0] - (v.lx || 0)) * Math.min(1, dt * 30); v.ly = (v.ly || 0) + (want[1] - (v.ly || 0)) * Math.min(1, dt * 30);
+  v.spin *= Math.exp(-dt * 26); if (Math.abs(v.spin) < .01) v.spin = 0;
+  v.wob = Math.max(0, (v.wob || 0) - dt);
+  return [x + v.lx, y + v.ly];
+}
+function crate(p, dt, time) {
+  const v = look(p), [x, y] = chase(p, v, dt), s = sprite(p.shape, p.r), held = drag?.p === p && drag.moved;
+  ctx.save(); ctx.translate(px(x), py(y));
+  const a = v.spin + (v.wob ? Math.sin(v.wob * 60) * v.wob * .5 : 0);
+  if (a) { const q = v.pivot && v.spin ? [(v.pivot[0] - p.x) * Q, (v.pivot[1] - p.y) * Q] : [Q / 2, Q / 2]; ctx.translate(...q); ctx.rotate(a); ctx.translate(-q[0], -q[1]); }
+  if (held) { ctx.globalAlpha = .35; ctx.filter = 'none'; ctx.fillStyle = '#000'; for (const c of L.cellsOf(p)) ctx.fillRect(c[0] * Q + 2, c[1] * Q + 4, Q, Q); ctx.globalAlpha = 1; ctx.translate(0, -1); }
+  ctx.drawImage(s.img, -s.ox, -s.oy);
+  const lit = ready.some(m => m.ids.includes(p.id));
+  if (lit || held || ejecting) {
+    ctx.globalAlpha = lit ? .55 + .45 * Math.sin(time * 9) : .9; ctx.fillStyle = ejecting ? '#ff6a4d' : lit ? '#ffd23f' : '#fff4dc';
+    const cs = L.cellsOf(p), has = (a, b) => cs.some(c => c[0] === a && c[1] === b);
+    for (const [a, b] of cs) { const X = a * Q, Y = b * Q; if (!has(a - 1, b)) ctx.fillRect(X, Y, 1, Q); if (!has(a + 1, b)) ctx.fillRect(X + Q - 1, Y, 1, Q); if (!has(a, b - 1)) ctx.fillRect(X, Y, Q, 1); if (!has(a, b + 1)) ctx.fillRect(X, Y + Q - 1, Q, 1); }
+  }
+  ctx.restore();
+}
+function box(c, x, y, w, h) { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); }
+
+let last = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(.05, (now - last) / 1000 || 0), time = now / 1000; last = now;
+  if (running) arrived(L.tick(g, dt));
+  for (const id of view.keys()) if (!g.pieces.some(p => p.id === id)) view.delete(id);
+
+  const j = calm ? 0 : shake; shake = Math.max(0, shake - dt * 16);
+  ctx.setTransform(scale, 0, 0, scale, (Math.random() - .5) * j * scale, (Math.random() - .5) * j * scale);
+  ctx.imageSmoothingEnabled = false;
+  const W = geo.w;
+  box('#8fd3d6', -9, -9, W + 18, 41); box('#14636b', -9, 32, W + 18, geo.h);
+  box('#c4ecea', 6, 18, 26, 4); box('#c4ecea', 12, 15, 14, 4); box('#c4ecea', W - 24, 15, 18, 3);
+  ctx.drawImage(enemy, W * .62 - 28, 11 + (calm ? 0 : Math.round(Math.sin(time * 1.3))));
+  box('#14636b', -9, 33, W + 18, 8);
+  for (let i = 0; i < 12; i++) box(i % 2 ? '#2b8a8f' : '#5fb9b6', ((i * 23 + (calm ? 0 : time * (i % 2 ? 4 : 7))) % (W + 12)) - 8, 33 + i % 3 * 2, 8, 1);
+  ctx.drawImage(back, 0, 0);
+
+  // belt: crates ride left, and the first one drops into the dock
+  const target = g.wait; beltShown += target < beltShown - .3 ? (target - beltShown) * Math.min(1, dt * 14) : target - beltShown;
+  ctx.save(); ctx.beginPath(); ctx.rect(5, geo.belt + 2, W - 10, 15); ctx.clip();
+  for (let i = -1; i < W / 6; i++) box('#3d3442', 5 + ((i * 6 - beltShown * 32) % (W + 6) + W + 6) % (W + 6), geo.belt + 14, 3, 3);
+  g.belt.slice(0, 4).forEach((shape, i) => {
+    const s = sprite(shape, 0), k = .34, w = s.img.width * k, h = s.img.height * k, x = 10 + (i + 1 - beltShown) * 32;
+    ctx.drawImage(s.img, x, geo.belt + 14 - h, w, h);
+  });
+  ctx.restore();
+  const busy = L.dockBusy(g), hurry = busy && g.wait > .6;
+  box(hurry && (calm || time * 6 % 2 < 1) ? '#ffd23f' : busy ? '#e0503c' : '#7ddc8a', 5, geo.belt + 2, 3, 12);
+  if (hurry) { ctx.globalAlpha = .25 + (calm ? 0 : .2 * Math.sin(time * 14)); box('#ff5a3c', geo.x, geo.dock, g.rules.size * Q, 2 * Q); ctx.globalAlpha = 1; }
+
+  if (drag?.moved && L.absCells(drag.p).some(c => c[1] === g.rules.size)) { ctx.globalAlpha = .6; box('#ffd23f', px(g.rules.size - 2) - 2, geo.chute + Q, 36, 3); ctx.globalAlpha = 1; }
+  for (const p of g.pieces) if (drag?.p !== p) crate(p, dt, time);
+  for (const [x, y, dx, dy] of L.joints(g)) { // clamps where parts join
+    const a = px(x + .5 + dx / 2), b = py(y + .5 + dy / 2), w = dx ? 4 : 10, h = dx ? 10 : 4;
+    box('#2a1f2d', a - w / 2 - 1, b - h / 2 - 1, w + 2, h + 2); box('#ffd23f', a - w / 2, b - h / 2, w, h);
+  }
+  if (drag) crate(drag.p, dt, time);
+
+  for (const f of flights) {
+    f.t += dt * 1.5; const t = Math.min(1, f.t), e = t * t, tx = W * .62, x = f.x0 + (tx - f.x0) * e, y = f.y0 + (14 - f.y0) * e;
+    const s = 1 - .6 * t; puff(x, y + 20 * s, 2, ['#fff4dc', '#ffd23f', '#ff7a2f'], 14);
+    ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(tx - f.x0, f.y0 - 14)); ctx.scale(s, s); ctx.drawImage(rocket, -8, -24); ctx.restore();
+    if (t === 1) { f.done = true; hit(f); }
+  }
+  flights = flights.filter(f => !f.done);
+  for (const b of bits) { b.life -= dt; b.x += b.vx * dt; b.y += b.vy * dt; b.vx *= .96; b.vy *= .96; box(b.c, b.x, b.y, b.r, b.r); }
+  bits = bits.filter(b => b.life > 0);
+  ctx.textAlign = 'center'; ctx.font = '700 9px "Pixelify Sans",monospace'; ctx.lineWidth = 2.5; ctx.lineJoin = 'round'; ctx.strokeStyle = '#2a1f2d';
+  for (const w of words) { w.life -= dt; w.y -= dt * 9; ctx.globalAlpha = Math.min(1, w.life * 2.5); const x = Math.max(28, Math.min(W - 28, w.x)); ctx.strokeText(w.text, x, w.y); ctx.fillStyle = w.c; ctx.fillText(w.text, x, w.y); }
+  ctx.globalAlpha = 1; words = words.filter(w => w.life > 0);
+}
+
+// ---- go. A new version of the page picks up the match, paused.
+function boot(saved) {
+  labels();
+  begin(saved?.g);
+  requestAnimationFrame(frame);
+  if (saved?.g && !saved.g.over) pause(); else if (saved?.g) begin(), open('intro'); else open('intro');
+}
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => ({ g }));
+if (hot?.ready) hot.ready(boot); else boot(hot?.data);
+window.stowaway = { get g() { return g; }, changed }; // for poking at from the console
