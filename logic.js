@@ -37,7 +37,7 @@ export const RULES = {
   shellDamage: 1,
   blastMax: 4,        // biggest blast, in squares
   coinsPerSquare: 1,  // scrap value
-  repairCost: 6,      // coins to patch one hole
+  repairCost: 4,      // coins to patch one hole
 };
 
 const turn = ([x, y]) => [-y, x];

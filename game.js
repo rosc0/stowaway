@@ -8,8 +8,15 @@ const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 
 const KEYS = ['beltSeconds', 'size', 'junkPerBag', 'shellSeconds', 'blastMax', 'repairCost'];
 let tune = { beltSeconds: L.RULES.beltSeconds, size: L.RULES.size, junkPerBag: L.RULES.junkPerBag, shellSeconds: L.RULES.shellSeconds, repairCost: L.RULES.repairCost, blastMax: L.RULES.blastMax, sound: true };
-try { Object.assign(tune, JSON.parse(localStorage.getItem('stowaway-tune') || '{}')); } catch {}
-const keep = () => { try { localStorage.setItem('stowaway-tune', JSON.stringify(tune)); } catch {} };
+try {
+  const saved = JSON.parse(localStorage.getItem('stowaway-tune') || '{}');
+  if (!saved.v && saved.repairCost === 6) delete saved.repairCost; // the old default, not a choice
+  Object.assign(tune, saved);
+} catch {}
+const keep = () => { // only what was changed, so new defaults still arrive
+  const changes = Object.fromEntries(Object.entries(tune).filter(([k, v]) => v !== (k === 'sound' ? true : L.RULES[k])));
+  try { localStorage.setItem('stowaway-tune', JSON.stringify({ ...changes, v: 2 })); } catch {}
+};
 
 let g, geo, back, scale = 3, running = false;
 let view = new Map();       // crate id -> where it is drawn, as it catches up with the rules
@@ -168,7 +175,7 @@ function turnHeld() {
 function patch(sq) {
   const x = px(sq[0] + .5), y = py(sq[1] + .5);
   if (L.repair(g, ...sq)) { SFX.fix(); puff(x, y, 14, ['#ffd23f', '#fff4dc', '#6f5873'], 35); say('Patched', x, y - 4); changed(); }
-  else { SFX.stuck(); say(`Needs ${g.rules.repairCost - g.coins} more`, x, y - 4, '#ffd23f'); }
+  else { SFX.stuck(); say(`Costs ${g.rules.repairCost}`, x, y - 4, '#ffd23f'); }
 }
 function rest(p) { // put a crate down, on solid floor
   const how = L.settle(g, p), v = look(p);
@@ -209,7 +216,7 @@ $('fire').onclick = fire;
 $('eject').onclick = () => running && setEject(!ejecting);
 $('sound').onclick = () => { tune.sound = !tune.sound; keep(); labels(); };
 for (const d of document.querySelectorAll('dialog')) d.addEventListener('cancel', e => { e.preventDefault(); if (d.id === 'pause' && !g.over) play(); });
-function labels() { for (const k of KEYS) { $(k).value = tune[k]; document.querySelector(`[for=${k}] span`).textContent = tune[k]; } $('sound').textContent = 'Sound: ' + (tune.sound ? 'on' : 'off'); }
+function labels() { $('price').textContent = tune.repairCost; for (const k of KEYS) { $(k).value = tune[k]; document.querySelector(`[for=${k}] span`).textContent = tune[k]; } $('sound').textContent = 'Sound: ' + (tune.sound ? 'on' : 'off'); }
 for (const k of KEYS) $(k).oninput = () => { tune[k] = +$(k).value; if (k !== 'size') g.rules[k] = tune[k]; keep(); labels(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden && running) pause(); });
 
@@ -282,9 +289,9 @@ function frame(now) {
   if (drag?.moved && L.absCells(drag.p).some(c => c[1] === g.rules.size)) { ctx.globalAlpha = .6; box('#ffd23f', px(g.rules.size - 2) - 2, geo.chute + Q, 36, 3); ctx.globalAlpha = 1; }
   const rich = g.coins >= g.rules.repairCost; // what is in the scrap bank, and what it could patch
   ctx.textAlign = 'left'; ctx.font = '700 9px "Pixelify Sans",monospace';
-  const cx = px(g.rules.size - 2), cy = geo.chute, tally = `${g.coins}/${g.rules.repairCost}`;
+  const cx = px(g.rules.size - 2), cy = geo.chute;
   box('#150f18', cx, cy + 3, 32, 14); box('#a8702a', cx + 2, cy + 6, 7, 7); box('#ffd23f', cx + 3, cy + 6, 5, 6); box('#fff4dc', cx + 4, cy + 7, 1, 3);
-  ctx.fillStyle = rich ? '#ffd23f' : '#fff4dc'; ctx.fillText(tally, cx + 11, cy + 13, 20);
+  ctx.fillStyle = rich ? '#ffd23f' : '#fff4dc'; ctx.fillText(g.coins, cx + 12, cy + 13, 19);
   if (rich && !drag) for (const [x, y] of g.holes) { ctx.globalAlpha = calm ? 1 : .6 + .4 * Math.sin(time * 5); box('#2a1f2d', px(x) + 4, py(y) + 6, 8, 4); box('#2a1f2d', px(x) + 6, py(y) + 4, 4, 8); box('#ffd23f', px(x) + 5, py(y) + 7, 6, 2); box('#ffd23f', px(x) + 7, py(y) + 5, 2, 6); ctx.globalAlpha = 1; }
   const wet = drag?.moved && L.overHole(g, drag.p), chuting = drag?.moved && L.absCells(drag.p).some(c => c[1] === g.rules.size);
   if (wet && !chuting) { // where it will end up if you let go here

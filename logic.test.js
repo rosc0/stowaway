@@ -128,11 +128,17 @@ test('with no floor left a crate can still reach the chute, and with nowhere to 
 
 test('repairs cost coins', () => {
   const g = empty();
-  g.holes = [[1, 1]]; g.coins = 5;
+  g.holes = [[1, 1]]; g.coins = L.RULES.repairCost - 1;
   assert.equal(L.repair(g, 1, 1), false);
-  g.coins = 8;
+  g.coins = L.RULES.repairCost + 2;
   assert.equal(L.repair(g, 1, 1), true);
   assert.deepEqual([g.coins, g.holes.length], [2, 0]);
+});
+
+test('coins have no ceiling', () => {
+  const g = empty();
+  for (let i = 0; i < 30; i++) { const p = L.add(g, 'junkBox', 4, 4); L.slide(g, p, 4, 5); L.dropIntoChute(g, p); }
+  assert.equal(g.coins, 120);
 });
 
 test('a missile held out over a hole is not ready', () => {
@@ -156,7 +162,7 @@ test('a shell warns first, then smashes every crate it touches and holes each sq
   assert.deepEqual(g.holes, cells);
   assert.equal(g.pieces.length, 0);
   assert.equal(g.mine, 19);
-  g.coins = 6;
+  g.coins = 50;
   L.repair(g, ...cells[0]);
   assert.deepEqual(g.holes, [cells[1]]); // one patch, one square
 });
