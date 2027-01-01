@@ -35,11 +35,13 @@ export const RULES = {
   hull: 60,
   jamDamage: 6,
   ejectDamage: 4,
-  powerCurve: 6,      // damage is length + length squared / this, so lower means long rockets hit harder
+// The next four were tuned together in simulated matches between players who favour short, middling
+  // and very long rockets, so that each of those is worth trying. Change one and the others may need to move.
+  powerCurve: 40,     // damage is length + length cubed / this, so lower means long rockets hit harder
   warning: 4,         // seconds a marker shows before a missile lands
-  blastPer: 4,        // one blast square for this much missile damage...
+  blastScale: 1.1,    // blast squares are this times the square root of damage, so small ones punch above their weight
   growSeconds: 180,   // ...and blasts are twice the size after this long
-  homing: 0.5,        // how often a missile goes for a rocket being built, not a random square
+  homing: 0.4,        // how often a missile goes for a rocket being built, not a random square
   skill: 3,           // enemy skill, 1 to 5
   coinsPerSquare: 1,  // scrap value
   repairCost: 4,      // coins to patch one hole
@@ -61,7 +63,7 @@ export const portsOf = p => { const all = allPorts(p); return all.filter(a => !a
 export const clampsOf = p => { const all = allPorts(p); return all.filter((a, i) => all.some((b, j) => j > i && meets(a, b))); };
 export const isRocket = p => !!p.parts;
 export const has = (p, kind) => partsOf(p).some(q => SHAPES[q.shape].kind === kind);
-export const powerOf = (g, p) => { const n = cellsOf(p).length; return Math.round(n + n * n / g.rules.powerCurve); };
+export const powerOf = (g, p) => { const n = cellsOf(p).length; return Math.round(n + n ** 3 / g.rules.powerCurve); };
 
 export const pieceAt = (g, x, y) => g.pieces.find(p => absCells(p).some(c => c[0] === x && c[1] === y));
 
@@ -208,7 +210,7 @@ function pickHole(g, emptyOnly) {
   return spots.length ? pick(g, spots) : null;
 }
 
-export const blastSize = (g, damage) => Math.max(1, Math.round(damage / g.rules.blastPer * (1 + g.t / g.rules.growSeconds)));
+export const blastSize = (g, damage) => Math.max(1, Math.round(g.rules.blastScale * Math.sqrt(damage) * (1 + g.t / g.rules.growSeconds)));
 
 // Where a missile comes down. Often on a rocket being built, if there is one.
 function pickTarget(g) {

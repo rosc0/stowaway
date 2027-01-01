@@ -50,7 +50,7 @@ function broker(url, topics, onText, onUp) {
 
 // link(room, id, { onText, onUp }): send(to, text) goes to one player, or to everyone in the room with no "to".
 export function link(room, id, { onText, onUp }, brokers = BROKERS) {
-  const base = `rosc0-stowaway/2/${room}/`, lines = [];
+  const base = `rosc0-stowaway/3/${room}/`, lines = [];
   for (const url of brokers) lines.push(broker(url, [base + 'all', base + id], onText, () => onUp(lines.some(l => l.up))));
   return { send: (to, text) => lines.forEach(l => l.send(base + (to || 'all'), text)), close: () => lines.forEach(l => l.close()) };
 }

@@ -64,14 +64,14 @@ test('a nose and an engine are enough, in all four directions', () => {
     assert.equal(g.pieces.length, 1);
     assert.equal(L.clampsOf(g.pieces[0]).length, 2);
     const them = empty(), [m] = L.launch(g, them);
-    assert.equal(m.damage, 9);
+    assert.equal(m.damage, 8);
     L.tick(them, 5);
-    assert.equal(them.hull, 51);
+    assert.equal(them.hull, 52);
     assert.equal(g.pieces.length, 0);
   }
   const g = empty();
   build(g, [['noseShort', 0, 0], ['engineTiny', 0, 1]]);
-  assert.equal(L.missiles(g)[0].damage, 3);
+  assert.equal(L.missiles(g)[0].damage, 2);
 });
 
 test('a snake round a corner is one rocket that moves and turns as one', () => {
@@ -126,7 +126,7 @@ test('parts lock when put down, not while sliding past', () => {
 test('longer is always stronger, and more so each time', () => {
   const g = empty(), hit = n => L.powerOf(g, { shape: 'rocket', x: 0, y: 0, r: 0, parts: Array(n).fill({ shape: 'bodyShort', x: 0, y: 0, r: 0 }) });
   for (let n = 3; n < 25; n++) { assert.ok(hit(n) > hit(n - 1)); assert.ok(hit(n + 2) - hit(n) >= hit(n) - hit(n - 2)); }
-  assert.ok(hit(17) >= L.RULES.hull);
+  assert.ok(hit(12) < L.RULES.hull && hit(13) >= L.RULES.hull);
 });
 
 test('one hit loses the whole rocket, and missiles often go for rockets', () => {
@@ -138,7 +138,7 @@ test('one hit loses the whole rocket, and missiles often go for rockets', () => 
     L.aim(g, 3); const [e] = L.tick(g, 5);
     if (e.smashed.some(L.isRocket)) { hits++; assert.equal(g.pieces.filter(L.isRocket).length, 0); }
   }
-  assert.ok(hits > 90 && hits < 140, `${hits} of 200`);
+  assert.ok(hits > 70 && hits < 135, `${hits} of 200`);
 });
 
 test('a blocked dock dents the hull, and enough jams sink you', () => {
@@ -219,17 +219,17 @@ test('a missile held out over a hole is not ready', () => {
 test('a missile warns first, then smashes every crate it touches and holes each square', () => {
   const g = empty({ beltSeconds: 1e6 });
   const { cells } = L.aim(g, 8);
-  assert.equal(cells.length, 2);
+  assert.equal(cells.length, 3);
   for (const c of cells) L.add(g, 'engineTiny', ...c);
   assert.equal(L.tick(g, 3.5).length, 0);
   const [e] = L.tick(g, 1);
-  assert.equal(e.smashed.length, 2);
+  assert.equal(e.smashed.length, 3);
   assert.deepEqual(g.holes, cells);
   assert.equal(g.pieces.length, 0);
   assert.equal(g.hull, 52);
   g.coins = 50;
   L.repair(g, ...cells[0]);
-  assert.deepEqual(g.holes, [cells[1]]); // one patch, one square
+  assert.deepEqual(g.holes, cells.slice(1)); // one patch, one square
 });
 
 test('blasts are joined up, on solid floor, and grow with damage and time', () => {

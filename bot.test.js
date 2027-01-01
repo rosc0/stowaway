@@ -27,6 +27,10 @@ test('the bot only makes legal moves, and matches end', () => {
   for (let seed = 1; seed <= 8; seed++) assert.ok(play(3, 4, seed).some(s => !s.hull));
 });
 
+test('scrapping always gets rid of the crate, even a bent rocket', () => {
+  for (let seed = 1; seed <= 25; seed++) play(2, 5, seed); // legal() checks that nothing is left outside the ship
+});
+
 test('the bot builds missiles at every skill, in every hold size', () => {
   for (const size of [5, 6, 7]) for (let skill = 1; skill <= 5; skill++) {
     let fired = 0;

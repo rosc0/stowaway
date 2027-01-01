@@ -72,8 +72,8 @@ function bestSpot(g, p, spots, goal) {
 const put = (g, p, [x, y, r]) => { Object.assign(p, { x, y, r }); return { moved: p.id, joined: L.bond(g, p) }; };
 
 const scrap = (g, p) => { // carry it to the chute: same pay, same rules
-  p.y = g.rules.size - Math.min(...L.cellsOf(p).map(c => c[1]));
-  p.x = g.rules.size - L.CHUTE - Math.min(...L.cellsOf(p).map(c => c[0]));
+  const [x, y] = L.cellsOf(p)[0]; // any square of it over the chute will do
+  p.x = g.rules.size - L.CHUTE - x; p.y = g.rules.size - y;
   return L.dropIntoChute(g, p);
 };
 const without = (g, p, goal) => value({ ...g, pieces: g.pieces.filter(q => q !== p) }, goal);
