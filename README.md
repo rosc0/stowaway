@@ -46,6 +46,7 @@ Uses Node's built-in test runner.
 - `bot.js`: the enemy, which plays through `logic.js` one action at a time.
 - `lobby.js`: who is in the room, who plays whom, and the messages of a match.
 - `net.js`: the connection to the message brokers.
+- `online-check.js`: plays two pretend players over the real brokers (also runs on GitHub when the networking changes).
 - `*.test.js`: tests for the rules, the bot and the lobby.
 - `sprites.js`: the pixel art, drawn in code.
 - `game.js`: drawing, touch, sound and screens.

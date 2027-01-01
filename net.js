@@ -1,7 +1,7 @@
 // Passing messages between phones. A very small MQTT client (publish and subscribe, nothing else),
 // talking to two free public brokers at once so that either can fail. Anyone can read a public broker,
 // so nothing private goes through here: names, room codes and the state of the game.
-const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+export const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 const enc = new TextEncoder(), dec = new TextDecoder();
 
 const str = s => { const b = enc.encode(s); return [b.length >> 8, b.length & 255, ...b]; };
@@ -49,8 +49,8 @@ function broker(url, topics, onText, onUp) {
 }
 
 // link(room, id, { onText, onUp }): send(to, text) goes to one player, or to everyone in the room with no "to".
-export function link(room, id, { onText, onUp }) {
+export function link(room, id, { onText, onUp }, brokers = BROKERS) {
   const base = `rosc0-stowaway/1/${room}/`, lines = [];
-  for (const url of BROKERS) lines.push(broker(url, [base + 'all', base + id], onText, () => onUp(lines.some(l => l.up))));
+  for (const url of brokers) lines.push(broker(url, [base + 'all', base + id], onText, () => onUp(lines.some(l => l.up))));
   return { send: (to, text) => lines.forEach(l => l.send(base + (to || 'all'), text)), close: () => lines.forEach(l => l.close()) };
 }
