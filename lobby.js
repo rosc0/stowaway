@@ -29,7 +29,6 @@ export function unpack(s) {
 }
 
 export const tidyName = s => String(s ?? '').replace(/[^\p{L}\p{N} '\-]/gu, '').trim().slice(0, 12) || 'Player';
-export const tidyRoom = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
 
 export function createLobby({ name, id, connect, now = Date.now, on }) {
   const peers = new Map(), asks = new Map(), heard = new Set();
@@ -93,7 +92,7 @@ export function createLobby({ name, id, connect, now = Date.now, on }) {
 
   wire = connect(id, { onText: receive, onUp: u => { up = u; if (u) hello(); on.change(); } });
   return {
-    beat, accept, id,
+    beat, accept, id, name,
     get up() { return up; }, get playing() { return !!match; },
     people: () => [...peers.values()].sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1)).map(p => ({ id: p.id, name: p.name,
       state: asks.has(p.id) ? 'asks' : asking?.to === p.id ? 'asked' : p.with ? 'busy' : 'free',

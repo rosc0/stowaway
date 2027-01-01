@@ -20,7 +20,7 @@ This is the first prototype. Play a bot that runs its own hold by the same rules
 
 ## Play a friend
 
-Open the same link, type the same room name and pick someone from the list. Any number of pairs can play at once in a room.
+Open the link, tap Play a friend, type a name and pick someone from the list. Everyone online shares one room for now (`ROOM` in `game.js`), and any number of pairs can play at once.
 
 There is no server of our own. Messages go through two free public MQTT brokers (EMQX and HiveMQ), which anyone can read, so they only carry names and the state of the game. They are meant for testing: before sharing the game widely, move `net.js` to a private service. Each phone is in charge of its own ship, so a determined cheat could cheat.
 

@@ -1,7 +1,7 @@
 // Drawing, touch, sound and screens. The rules are in logic.js, the art in sprites.js.
 import * as L from './logic.js';
 import * as Bot from './bot.js';
-import { createLobby, pack, tidyName, tidyRoom } from './lobby.js';
+import { createLobby, pack, tidyName } from './lobby.js';
 import { link } from './net.js';
 import { Q, MINI, sprite, paint, rocket, enemy, hole, backdrop } from './sprites.js';
 
@@ -149,7 +149,7 @@ function finish() {
     const net = m.net, head = !g.hull && !foe.hull ? 'You both went down' : m.over === 'won' ? `You sank ${net ? net.name : 'them'}` : net ? `${net.name} sank you` : 'Your hull gave out';
     if (net) { lobby.end(pack(g, net)); net.done = true; }
     $('end').querySelector('h2').textContent = head;
-    $('again').textContent = net ? 'Rematch' : 'Play again'; $('tune').textContent = net ? 'Back to the room' : 'Change settings';
+    $('again').textContent = net ? 'Rematch' : 'Play again'; $('tune').textContent = net ? 'Pick someone else' : 'Change settings';
     $('end').querySelector('p').textContent = `${min}:${sec} on the clock${net ? '' : ` against skill ${tune.skill}`}. Missiles: you ${s.launched}, them ${foe.stats.launched}. Your biggest hit: ${s.best}. Crates scrapped: ${s.scrapped}. Belt jams: ${s.jams}.`;
     open('end');
   }, 1400);
@@ -269,7 +269,8 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && run
 // My phone runs my ship and reports on it four times a second. Theirs does the same. A missile is aimed
 // by whoever fires it, and lands on the clock of whoever it hits.
 let lobby = null, note = '';
-const ROOM = tidyRoom(location.hash.slice(1).replace(/^room-/, ''));
+const ROOM = 'everyone'; // one shared room for now, whatever link people came in by
+if (location.hash.startsWith('#room-')) try { history.replaceState(null, '', location.pathname); } catch {} // from older links
 const remember = (k, v) => { try { if (v === undefined) return localStorage.getItem(k) || ''; localStorage.setItem(k, v); } catch { return ''; } };
 
 function tell() { if (m.net && !m.net.done) lobby?.state(pack(g, m.net)); }
@@ -305,17 +306,16 @@ function theyLeft(why) {
   note = why === 'lost' ? `Lost contact with ${m.net.name}.` : `${m.net.name} left the match.`; showLobby();
 }
 
-function join(name, room) {
+function join(name) {
   lobby?.close();
-  remember('stowaway-name', name); remember('stowaway-room', room);
-  try { history.replaceState(null, '', '#room-' + room); } catch {}
+  remember('stowaway-name', name);
   const id = Array.from({ length: 10 }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.random() * 36 | 0]).join('');
-  lobby = createLobby({ name, id, connect: (me, h) => link(room, me, h), on: {
+  lobby = createLobby({ name, id, connect: (me, h) => link(ROOM, me, h), on: {
     change: drawRoom, start: startNet, state: theirState, left: theyLeft,
     refused: (p, busy) => { note = busy ? `${p.name} is in a match.` : `${p.name} can't play right now.`; },
     ask: p => { if (running) { beep(520, 780, .2); return say(`${p.name} wants to play`, geo.w / 2, geo.dock + 12); } beep(520, 780, .2); note = ''; showLobby(); },
   } });
-  lobby.room = room; lobby.since = Date.now();
+  lobby.since = Date.now();
   drawRoom();
 }
 setInterval(() => lobby?.beat(), 2000);
@@ -328,7 +328,7 @@ function drawRoom() {
   if (!lobby) return;
   const all = lobby.people(), slow = !lobby.up && Date.now() - lobby.since > 10000;
   $('roomline').textContent = note || (slow ? "Can't get through. Check your internet, or open rosc0.github.io/stowaway in your browser." : !lobby.up ? 'Connecting...' :
-    all.length ? `You're ${tidyName(remember('stowaway-name'))} in room ${lobby.room}. Pick someone:` : `You're in room ${lobby.room}. Nobody else is here yet, so send them the link.`);
+    all.length ? `You're ${lobby.name}. Pick someone:` : `You're ${lobby.name}. Nobody else is here yet, so send them the link.`);
   const key = JSON.stringify(all); // leave the buttons alone unless something changed, so taps are not lost
   if ($('people').dataset.key === key) return;
   $('people').dataset.key = key;
@@ -343,14 +343,12 @@ function drawRoom() {
     return row;
   }));
 }
-$('friend').onclick = () => { wake(); showLobby(); };
-$('join').onsubmit = e => { e.preventDefault(); wake(); const room = tidyRoom($('room').value); if (!room) return $('room').focus(); note = ''; join(tidyName($('who').value), room); };
-$('share').onclick = () => { navigator.clipboard?.writeText(location.href).then(() => { $('share').textContent = 'Link copied'; setTimeout(() => { $('share').textContent = 'Copy invite link'; }, 1500); }).catch(() => { note = location.href; drawRoom(); }); };
+$('friend').onclick = () => { wake(); const name = remember('stowaway-name'); if (!lobby && name) join(tidyName(name)); showLobby(); }; // known names go straight in
+$('join').onsubmit = e => { e.preventDefault(); wake(); note = ''; join(tidyName($('who').value)); };
+$('share').onclick = () => { navigator.clipboard?.writeText(location.href).then(() => { $('share').textContent = 'Link copied'; setTimeout(() => { $('share').textContent = 'Copy link'; }, 1500); }).catch(() => { note = location.href; drawRoom(); }); };
 $('solo').onclick = () => { wake(); lobby?.cancel(); if (m.net || m.over) begin(); play(); };
 $('exit').onclick = () => { lobby?.close(); lobby = null; note = ''; drawRoom(); };
 $('who').value = remember('stowaway-name');
-$('room').value = ROOM || remember('stowaway-room') || Math.random().toString(36).replace(/[^a-z]/g, '').slice(0, 5);
-if (ROOM) { $('friend').className = 'go'; $('start').className = ''; $('friend').textContent = 'Join the room'; $('friend').after($('start')); }
 
 // ---- drawing
 function look(p) { let v = view.get(p.id); if (!v) view.set(p.id, v = { x: p.x, y: p.y, spin: 0, path: [], rate: 0 }); return v; }

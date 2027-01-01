@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from './logic.js';
-import { createLobby, pack, unpack, tidyName, tidyRoom } from './lobby.js';
+import { createLobby, pack, unpack, tidyName } from './lobby.js';
 import { reader, publishPacket, connectPacket } from './net.js';
 
 // A pretend room: every message is delivered twice, as it is with two brokers.
@@ -78,7 +78,6 @@ test('rubbish from strangers is ignored', () => {
   assert.deepEqual(sent.pieces, g.pieces); assert.equal(L.missiles({ ...g, pieces: sent.pieces }).length, 1);
   for (const bad of [{ h: 1e9 }, { p: [[1, 0, 0, 0, [[99, 0, 0, 0]]]] }, { p: [[1, 0, 0, 0, []]] }, { p: [[1, 0, 0, 0, 'x']] }, { o: [[9, 9]] }, { s: [{ n: 1, c: 'x', d: 1 }] }, { p: Array(99).fill([1, 1, 1, 1, 1]) }]) assert.equal(unpack({ ...good, ...bad }), null);
   assert.equal(tidyName('<b>Zoë</b> O\'Neil-Smythe'), 'bZoëb O\'Neil');
-  assert.equal(tidyRoom(' Ross\'s House! '), 'ross-s-house');
 });
 
 test('messages survive being split and joined on the wire', () => {
