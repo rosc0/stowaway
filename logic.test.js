@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from './logic.js';
 
-const empty = (rules) => { const g = L.newGame(rules, 7); g.pieces = []; return g; };
+const empty = (rules) => { const g = L.newSide(rules, 7); g.pieces = []; return g; };
 
 test('crates slide round others, never through them', () => {
   const g = empty();
@@ -62,8 +62,11 @@ test('missiles work in all four directions and need a body', () => {
     L.add(g, 'bodySlim', ...at(0, 2), r);
     L.add(g, 'engineTiny', ...at(0, 4), r);
     assert.equal(L.joints(g).length, 2);
-    assert.equal(L.launch(g)[0].damage, 5);
-    assert.equal(g.theirs, 55);
+    const them = empty();
+    assert.equal(L.launch(g, them)[0].damage, 5);
+    assert.equal(them.incoming.length, 1);
+    L.tick(them, 5);
+    assert.equal(them.hull, 55);
     assert.equal(g.pieces.length, 0);
   }
 });
@@ -74,13 +77,13 @@ test('a body works upside down', () => {
   assert.equal(L.missiles(g).length, 1);
 });
 
-test('a blocked dock dents the hull, and enough jams lose the match', () => {
+test('a blocked dock dents the hull, and enough jams sink you', () => {
   const g = empty();
   assert.ok(L.deliver(g).piece);
   assert.ok(L.deliver(g).jam);
-  assert.equal(g.mine, 17);
+  assert.equal(g.hull, 54);
   for (let i = 0; i < 9; i++) L.deliver(g);
-  assert.equal(g.over, 'lost');
+  assert.equal(g.hull, 0);
 });
 
 test('the belt speeds up but has a floor', () => {
@@ -149,43 +152,36 @@ test('a missile held out over a hole is not ready', () => {
   assert.equal(L.missiles(g).length, 0);
 });
 
-test('a shell warns first, then smashes every crate it touches and holes each square', () => {
+test('a missile warns first, then smashes every crate it touches and holes each square', () => {
   const g = empty({ beltSeconds: 1e6 });
-  let e = [];
-  while (!e.length) e = L.tick(g, .1);
-  const cells = e[0].aimed;
+  const { cells } = L.aim(g, 8);
   assert.equal(cells.length, 2);
   for (const c of cells) L.add(g, 'engineTiny', ...c);
-  e = L.tick(g, 3.5); assert.equal(e.length, 0);
-  e = L.tick(g, 1);
-  assert.equal(e[0].smashed.length, 2);
+  assert.equal(L.tick(g, 3.5).length, 0);
+  const [e] = L.tick(g, 1);
+  assert.equal(e.smashed.length, 2);
   assert.deepEqual(g.holes, cells);
   assert.equal(g.pieces.length, 0);
-  assert.equal(g.mine, 19);
+  assert.equal(g.hull, 52);
   g.coins = 50;
   L.repair(g, ...cells[0]);
   assert.deepEqual(g.holes, [cells[1]]); // one patch, one square
 });
 
-test('blasts grow by the minute, stay joined up and only target solid floor', () => {
-  for (let seed = 1; seed <= 30; seed++) {
-    const g = L.newGame({ beltSeconds: 1e6, myHull: 1e6 }, seed), sizes = [];
-    while (g.t < 190) for (const e of L.tick(g, .1)) if (e.aimed) {
-      const holes = g.holes.map(String);
-      if (holes.length < 20) sizes.push([g.t, e.aimed.length]);
-      e.aimed.forEach(([x, y], i) => {
-        assert.ok(x >= 0 && x < 6 && y >= 0 && y < 6);
-        if (holes.length < 36) assert.ok(!holes.includes(x + ',' + y));
-        if (i) assert.ok(e.aimed.slice(0, i).some(([a, b]) => Math.abs(a - x) + Math.abs(b - y) === 1));
+test('blasts are joined up, on solid floor, and grow with damage and time', () => {
+  const g = empty();
+  assert.ok(L.blastSize(g, 16) > L.blastSize(g, 5));
+  const early = L.blastSize(g, 8); g.t = 125;
+  assert.equal(L.blastSize(g, 8), early + 2);
+  for (let seed = 1; seed <= 40; seed++) {
+    const s = L.newSide({}, seed);
+    for (let i = 0; i < 6; i++) {
+      const holes = s.holes.map(String), { cells } = L.aim(s, 12);
+      cells.forEach(([x, y], n) => {
+        assert.ok(x >= 0 && x < 6 && y >= 0 && y < 6 && !holes.includes(x + ',' + y));
+        if (n) assert.ok(cells.slice(0, n).some(([a, b]) => Math.abs(a - x) + Math.abs(b - y) === 1));
       });
+      s.holes.push(...cells);
     }
-    assert.ok(sizes.every(([t, n]) => n <= Math.min(4, 2 + Math.floor(t / 60))));
-    assert.equal(sizes[0][1], 2);
   }
-});
-
-test('shells can be turned off', () => {
-  const g = empty({ shellSeconds: 0, beltSeconds: 1e6 });
-  for (let i = 0; i < 1000; i++) L.tick(g, 1);
-  assert.equal(g.holes.length, 0);
 });

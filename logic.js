@@ -27,15 +27,14 @@ export const RULES = {
   junkPerBag: 2,      // junk crates per bag of nose + body + body + engine
   fastest: 0.55,      // belt never gets quicker than this share of beltSeconds
   rampSeconds: 400,   // higher = gentler speed-up
-  myHull: 20,
-  theirHull: 60,
-  jamDamage: 3,
-  ejectDamage: 2,
+  hull: 60,
+  jamDamage: 6,
+  ejectDamage: 4,
   extraBodyBonus: 5,
-  shellSeconds: 16,   // time between enemy shells, 0 for none
-  shellWarning: 4,    // how long the marker shows before a shell lands
-  shellDamage: 1,
-  blastMax: 4,        // biggest blast, in squares
+  warning: 4,         // seconds a marker shows before a missile lands
+  blastPer: 4,        // one blast square for this much missile damage...
+  growSeconds: 60,    // ...and one more for each of these that has passed
+  skill: 3,           // enemy skill, 1 to 5
   coinsPerSquare: 1,  // scrap value
   repairCost: 4,      // coins to patch one hole
 };
@@ -70,10 +69,11 @@ function refill(g) {
   }
 }
 
-export function newGame(rules = {}, seed = 1) {
+// One ship: its hold, belt and hull. A match is two of these, and both follow the same rules.
+export function newSide(rules = {}, seed = 1) {
   const r = { ...RULES, ...rules }, n = r.size;
-  const g = { rules: r, seed, t: 0, wait: 0, nextId: 1, pieces: [], belt: [], bag: [], holes: [], coins: 0, shell: null, shellWait: 0,
-    mine: r.myHull, theirs: r.theirHull, over: null, stats: { scrapped: 0, jams: 0, launched: 0, best: 0 } };
+  const g = { rules: r, seed, t: 0, wait: 0, nextId: 1, pieces: [], belt: [], bag: [], holes: [], coins: 0, incoming: [],
+    hull: r.hull, stats: { scrapped: 0, jams: 0, launched: 0, best: 0 } };
   add(g, 'junkCorner', 0, n - 2);
   add(g, 'bodyTank', 3, n - 3);
   refill(g);
@@ -192,14 +192,13 @@ function pickHole(g, emptyOnly) {
   return spots.length ? pick(g, spots) : null;
 }
 
-// Blasts start at 2 squares and grow by one a minute, up to blastMax.
-export const blastSize = g => Math.min(g.rules.blastMax, 2 + Math.floor(g.t / 60));
+export const blastSize = (g, damage) => Math.max(1, Math.round(damage / g.rules.blastPer)) + Math.floor(g.t / g.rules.growSeconds);
 
 // A ragged, joined-up patch of solid floor. Smaller than asked for if there is not that much left.
-function pickBlast(g) {
+function pickBlast(g, size) {
   const n = g.rules.size, first = pickHole(g) || [Math.floor(rand(g) * n), Math.floor(rand(g) * n)];
   const cells = [first];
-  while (cells.length < blastSize(g)) {
+  while (cells.length < size) {
     const edge = cells.flatMap(([x, y]) => [[x+1,y],[x-1,y],[x,y+1],[x,y-1]]).filter(([x, y]) =>
       x >= 0 && x < n && y >= 0 && y < n && !isHole(g, x, y) && !cells.some(c => c[0] === x && c[1] === y));
     if (!edge.length) break;
@@ -208,31 +207,23 @@ function pickBlast(g) {
   return cells;
 }
 
-// A shell smashes every crate its blast touches and holes each square on its own.
-export function land(g) {
-  const blast = g.shell.cells;
-  g.shell = null;
-  const smashed = g.pieces.filter(p => absCells(p).some(([x, y]) => blast.some(c => c[0] === x && c[1] === y)));
+// A missile on its way in: the squares it will hit are fixed now, so there is time to react.
+export function aim(g, damage) {
+  const shot = { cells: pickBlast(g, blastSize(g, damage)), left: g.rules.warning, damage };
+  g.incoming.push(shot);
+  return shot;
+}
+
+// A missile smashes every crate its blast touches and holes each square on its own.
+function land(g, { cells, damage }) {
+  const smashed = g.pieces.filter(p => absCells(p).some(([x, y]) => cells.some(c => c[0] === x && c[1] === y)));
   for (const p of smashed) remove(g, p);
-  for (const [x, y] of blast) if (!isHole(g, x, y)) g.holes.push([x, y]);
-  hurt(g, g.rules.shellDamage);
-  return { blast, smashed };
+  for (const [x, y] of cells) if (!isHole(g, x, y)) g.holes.push([x, y]);
+  hurt(g, damage);
+  return { blast: cells, smashed, damage };
 }
 
-function tickShell(g, dt) {
-  if (g.shell) return (g.shell.left -= dt) <= 0 ? land(g) : null;
-  if (!g.rules.shellSeconds) return null;
-  g.shellWait += dt;
-  if (g.shellWait < g.rules.shellSeconds - g.rules.shellWarning) return null;
-  g.shellWait = 0;
-  g.shell = { cells: pickBlast(g), left: g.rules.shellWarning };
-  return { aimed: g.shell.cells };
-}
-
-function hurt(g, n) {
-  g.mine = Math.max(0, g.mine - n);
-  if (!g.mine) g.over = 'lost';
-}
+function hurt(g, n) { g.hull = Math.max(0, g.hull - n); }
 
 function joined(g, [x, y, dx, dy]) {
   for (const q of g.pieces) for (const port of portsOf(q))
@@ -249,39 +240,37 @@ export function joints(g) {
   return out;
 }
 
-// A missile is a nose, one or more bodies, then an engine, joined in a line on solid floor.
-export function missiles(g) {
-  const out = [];
-  for (const nose of g.pieces.filter(p => SHAPES[p.shape].kind === 'nose')) {
-    const chain = [nose];
-    let port = portsOf(nose)[0];
-    for (;;) {
-      const j = joined(g, port);
-      if (!j || chain.includes(j.q)) break;
-      chain.push(j.q);
-      const kind = SHAPES[j.q.shape].kind;
-      if (kind === 'engine') {
-        const bodies = chain.length - 2;
-        if (bodies > 0 && !chain.some(p => overHole(g, p))) out.push({ ids: chain.map(p => p.id),
-          damage: chain.reduce((s, p) => s + SHAPES[p.shape].cells.length, 0) + g.rules.extraBodyBonus * (bodies - 1) });
-        break;
-      }
-      if (kind !== 'body') break;
-      port = portsOf(j.q).find(o => !(o[0] === j.port[0] && o[1] === j.port[1] && o[2] === j.port[2] && o[3] === j.port[3]));
-    }
+// Follow the joints from a nose or an engine. end: the kind of part at the far end, or 'open'.
+export function chainFrom(g, start) {
+  const parts = [start];
+  let port = portsOf(start)[0];
+  for (;;) {
+    const j = joined(g, port);
+    if (!j || parts.includes(j.q)) return { parts, end: 'open', port };
+    parts.push(j.q);
+    const kind = SHAPES[j.q.shape].kind;
+    if (kind !== 'body') return { parts, end: kind, port: null };
+    port = portsOf(j.q).find(o => !(o[0] === j.port[0] && o[1] === j.port[1] && o[2] === j.port[2] && o[3] === j.port[3]));
   }
-  return out;
 }
 
-export function launch(g) {
+// A missile is a nose, one or more bodies, then an engine, joined in a line on solid floor.
+export function missiles(g) {
+  return g.pieces.filter(p => SHAPES[p.shape].kind === 'nose').map(p => chainFrom(g, p))
+    .filter(c => c.end === 'engine' && c.parts.length > 2 && !c.parts.some(p => overHole(g, p)))
+    .map(({ parts }) => ({ ids: parts.map(p => p.id),
+      damage: parts.reduce((s, p) => s + SHAPES[p.shape].cells.length, 0) + g.rules.extraBodyBonus * (parts.length - 3) }));
+}
+
+// Fire everything that is ready at the other ship.
+export function launch(g, target) {
   const ready = missiles(g);
   for (const m of ready) {
     g.pieces = g.pieces.filter(p => !m.ids.includes(p.id));
-    g.theirs = Math.max(0, g.theirs - m.damage);
     g.stats.launched++;
     g.stats.best = Math.max(g.stats.best, m.damage);
+    m.shot = aim(target, m.damage);
   }
-  if (!g.theirs) g.over = 'won';
   return ready;
 }
 
@@ -297,12 +286,13 @@ export function deliver(g) {
   return { piece };
 }
 
-// Returns what happened, in order.
+// Moves one ship on by dt seconds and returns what happened, in order.
 export function tick(g, dt) {
-  if (g.over) return [];
   g.t += dt;
   g.wait += dt / beltTime(g);
-  const events = [tickShell(g, dt)];
-  if (g.wait >= 1 && !g.over) events.push(deliver(g));
-  return events.filter(Boolean);
+  const events = [];
+  for (const shot of g.incoming) if ((shot.left -= dt) <= 0) events.push(land(g, shot));
+  g.incoming = g.incoming.filter(s => s.left > 0);
+  if (g.wait >= 1) events.push(deliver(g));
+  return events;
 }

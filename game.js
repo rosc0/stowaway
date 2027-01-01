@@ -1,43 +1,48 @@
 // Drawing, touch, sound and screens. The rules are in logic.js, the art in sprites.js.
 import * as L from './logic.js';
-import { Q, sprite, rocket, enemy, hole, backdrop } from './sprites.js';
+import * as Bot from './bot.js';
+import { Q, MINI, sprite, rocket, enemy, hole, backdrop } from './sprites.js';
 
 const $ = id => document.getElementById(id);
 const stage = $('stage'), cv = $('c'), ctx = cv.getContext('2d');
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 
-const KEYS = ['beltSeconds', 'size', 'junkPerBag', 'shellSeconds', 'blastMax', 'repairCost'];
-let tune = { beltSeconds: L.RULES.beltSeconds, size: L.RULES.size, junkPerBag: L.RULES.junkPerBag, shellSeconds: L.RULES.shellSeconds, repairCost: L.RULES.repairCost, blastMax: L.RULES.blastMax, sound: true };
+const KEYS = ['beltSeconds', 'size', 'junkPerBag', 'repairCost', 'skill'];
+let tune = { beltSeconds: L.RULES.beltSeconds, size: L.RULES.size, junkPerBag: L.RULES.junkPerBag, repairCost: L.RULES.repairCost, skill: L.RULES.skill, sound: true };
 try {
   const saved = JSON.parse(localStorage.getItem('stowaway-tune') || '{}');
   if (!saved.v && saved.repairCost === 6) delete saved.repairCost; // the old default, not a choice
-  Object.assign(tune, saved);
+  for (const k in tune) if (k in saved) tune[k] = saved[k];
 } catch {}
 const keep = () => { // only what was changed, so new defaults still arrive
   const changes = Object.fromEntries(Object.entries(tune).filter(([k, v]) => v !== (k === 'sound' ? true : L.RULES[k])));
   try { localStorage.setItem('stowaway-tune', JSON.stringify({ ...changes, v: 2 })); } catch {}
 };
 
-let g, geo, back, scale = 3, running = false;
+let m, g, foe;             // the match, your ship, theirs
+let geo, back, scale = 3, running = false;
 let view = new Map();       // crate id -> where it is drawn, as it catches up with the rules
-let drag = null, ejecting = false, bits = [], flights = [], words = [], shake = 0, beltShown = 0, shownTheirs = 0, ready = [];
+let drag = null, ejecting = false, bits = [], flights = [], words = [], shake = 0, beltShown = 0, ready = [], foeView = new Map();
 
 function begin(saved) {
-  g = saved || L.newGame({ beltSeconds: tune.beltSeconds, size: tune.size, junkPerBag: tune.junkPerBag, shellSeconds: tune.shellSeconds, repairCost: tune.repairCost, blastMax: tune.blastMax }, Date.now() | 0);
-  g.holes ||= []; g.coins ||= 0; g.shellWait ||= 0; g.rules = { ...L.RULES, ...g.rules }; if (!g.shell?.cells) g.shell = null; // matches saved before shells and coins
+  const { sound, ...rules } = tune, seed = Date.now() | 0;
+  // a hit on them lands as fast as the missile flies: the bot would not use the warning anyway
+  m = saved || { me: L.newSide(rules, seed), foe: L.newSide({ ...rules, warning: .7 }, seed ^ 0x5bd1e995), think: 0, over: null };
+  g = m.me; foe = m.foe;
   for (const p of [...g.pieces]) L.settle(g, p);
-  view = new Map(); bits = []; flights = []; words = []; drag = null; shake = 0; beltShown = g.wait; shownTheirs = g.theirs;
+  view = new Map(); foeView = new Map(); bits = []; flights = []; words = []; drag = null; shake = 0; beltShown = g.wait;
   setEject(false); layout(); changed();
 }
 
 // ---- layout, in art pixels
 function layout() {
-  const n = g.rules.size, belt = 42, dock = belt + 18, hold = dock + 2 * Q, chute = hold + n * Q;
-  geo = { w: n * Q + 20, x: 10, belt, dock, hold, chute, h: chute + Q + 3 };
+  const n = g.rules.size, belt = 52, dock = belt + 18, hold = dock + 2 * Q, chute = hold + n * Q;
+  const w = n * Q + 20;
+  geo = { w, ship: [Math.round(w * .6 - 45), 11], x: 10, belt, dock, hold, chute, h: chute + Q + 3 };
   back = backdrop(n, geo);
   const k = Math.min(innerWidth / geo.w, innerHeight / geo.h, 5.5);
   stage.style.width = geo.w * k + 'px'; stage.style.height = geo.h * k + 'px';
-  document.body.style.setProperty('--horizon', 32 * k + 'px');
+  document.body.style.setProperty('--horizon', 38 * k + 'px');
   cv.width = Math.round(geo.w * k * Math.min(devicePixelRatio || 1, 3)); cv.height = Math.round(cv.width * geo.h / geo.w);
   scale = cv.width / geo.w;
   Object.assign($('ctl').style, { left: geo.x * k + 'px', width: ((n - 2) * Q - 5) * k + 'px', top: (chute + 3.5) * k + 'px', height: 14 * k + 'px' });
@@ -50,7 +55,7 @@ function changed() {
   ready = L.missiles(g);
   const dmg = ready.reduce((s, m) => s + m.damage, 0);
   $('fire').disabled = !dmg; $('fire').textContent = dmg ? `Launch ${dmg}` : 'Launch';
-  bar('me', 'You', g.mine, g.rules.myHull); bar('them', 'Enemy', shownTheirs, g.rules.theirHull);
+  bar('me', 'You', g.hull, g.rules.hull); bar('them', 'Enemy', foe.hull, foe.rules.hull);
 }
 function bar(id, name, v, max) { $(id).firstElementChild.textContent = `${name} ${v}`; $(id).querySelector('b').style.width = v / max * 100 + '%'; }
 
@@ -82,13 +87,15 @@ const middle = p => { const c = L.absCells(p); return [px(c.reduce((s, a) => s +
 const blastMiddle = b => [px(b.reduce((s, c) => s + c[0], 0) / b.length + .5), py(b.reduce((s, c) => s + c[1], 0) / b.length + .5)];
 
 // ---- events from the rules
+const cellMini = () => MINI.size / foe.rules.size;
+const onMini = (x, y) => [geo.ship[0] + MINI.x + x * cellMini(), geo.ship[1] + MINI.y + y * cellMini()];
+const centre = cells => [cells.reduce((s, c) => s + c[0], 0) / cells.length + .5, cells.reduce((s, c) => s + c[1], 0) / cells.length + .5];
+
 function arrived(e) {
-  if (!e) return;
-  if (e.aimed) { beep(700, 700, .09); beep(700, 700, .09, 'square', .05, .16); return; }
   if (e.blast) {
     const [x, y] = blastMiddle(e.blast);
     if (drag && e.smashed.includes(drag.p)) drag = null;
-    shake = 5 + e.blast.length; SFX.boom(); say(e.smashed.length ? 'Smashed!' : 'Holed!', x, y - 6);
+    shake = 5 + e.blast.length; SFX.boom(); say(`-${e.damage}`, x, y - 2, '#ff8a66'); if (e.smashed.length) say('Smashed!', x, y + 9);
     for (const c of e.blast) puff(px(c[0] + .5), py(c[1] + .5), 16, ['#ff7a2f', '#ffd23f', '#5fb9b6', '#b18f63'], 55);
   } else if (e.jam) {
     if (e.hole) puff(px(e.hole[0] + .5), py(e.hole[1] + .5), 18, ['#5fb9b6', '#6f5873', '#fff4dc'], 40);
@@ -97,27 +104,43 @@ function arrived(e) {
   } else { view.set(e.piece.id, { x: 0, y: -3.1, spin: 0, path: [[0, -2]], rate: 14 }); SFX.land(); }
   changed(); finish();
 }
+function theirs(e) { // the same events, over on their ship
+  if (e.blast) {
+    const [x, y] = onMini(...centre(e.blast));
+    shake = 3; SFX.boom(); say(`-${e.damage}`, x, y + 2, '#ffd23f');
+    for (const c of e.blast) puff(...onMini(c[0] + .5, c[1] + .5), 9, ['#ff7a2f', '#ffd23f', '#fff4dc'], 28);
+  } else if (e.jam) puff(...onMini(1, 0), 10, ['#ff7a2f', '#6b5c62'], 20);
+  changed(); finish();
+}
+function botTurn(dt) {
+  m.think += dt;
+  if (m.think < Bot.DELAY[tune.skill]) return;
+  m.think = Math.random() * .3; // not quite a metronome
+  const did = Bot.act(foe, g, tune.skill);
+  if (did.launched) {
+    puff(...onMini(foe.rules.size / 2, 1), 14, ['#fff4dc', '#ffd23f'], 30); SFX.launch();
+    say('Incoming!', geo.w / 2, geo.dock + 20, '#ff8a66'); beep(700, 700, .09, 'square', .05, .2); beep(700, 700, .09, 'square', .05, .36);
+  }
+}
 function fire() {
   if (!running || !ready.length) return;
-  for (const m of ready) {
-    const ps = m.ids.map(id => g.pieces.find(p => p.id === id)), mid = ps.map(middle);
+  if (drag && ready.some(r => r.ids.includes(drag.p.id))) drag = null;
+  const from = ready.map(r => r.ids.map(id => middle(g.pieces.find(p => p.id === id))));
+  L.launch(g, foe).forEach((r, i) => {
+    const mid = from[i], [tx, ty] = onMini(...centre(r.shot.cells));
     mid.forEach(([x, y]) => puff(x, y, 10, ['#fff4dc', '#c9b9b2', '#ffd23f'], 45));
-    flights.push({ x: mid[0][0], y: mid[0][1], x0: mid[0][0], y0: mid[0][1], t: 0, damage: m.damage });
-  }
-  if (drag && ready.some(m => m.ids.includes(drag.p.id))) drag = null;
-  L.launch(g); SFX.launch(); changed(); finish();
-}
-function hit(f) {
-  shownTheirs = Math.max(g.theirs, shownTheirs - f.damage); shake = 4; SFX.boom();
-  puff(geo.w * .62, 24, 26, ['#ff7a2f', '#ffd23f', '#fff4dc', '#6b5c62'], 40); say('-' + f.damage, geo.w * .62, 22, '#b23a2e'); changed();
+    flights.push({ x: mid[0][0], y: mid[0][1], x0: mid[0][0], y0: mid[0][1], t: 0, tx, ty });
+  });
+  SFX.launch(); changed();
 }
 function finish() {
-  if (!g.over || !running) return;
+  if (!running || (g.hull && foe.hull)) return;
+  m.over = foe.hull ? 'lost' : 'won';
   running = false; drag = null;
   setTimeout(() => {
-    const s = g.stats, m = Math.floor(g.t / 60), sec = String(Math.floor(g.t % 60)).padStart(2, '0');
-    $('end').querySelector('h2').textContent = g.over === 'won' ? 'You sank them' : 'Your hull gave out';
-    $('end').querySelector('p').textContent = `${m}:${sec} on the clock. Missiles launched: ${s.launched}. Biggest hit: ${s.best}. Crates scrapped: ${s.scrapped}. Belt jams: ${s.jams}.`;
+    const s = g.stats, min = Math.floor(g.t / 60), sec = String(Math.floor(g.t % 60)).padStart(2, '0');
+    $('end').querySelector('h2').textContent = m.over === 'won' ? 'You sank them' : 'Your hull gave out';
+    $('end').querySelector('p').textContent = `${min}:${sec} on the clock against skill ${tune.skill}. Missiles: you ${s.launched}, them ${foe.stats.launched}. Your biggest hit: ${s.best}. Crates scrapped: ${s.scrapped}. Belt jams: ${s.jams}.`;
     open('end');
   }, 1400);
 }
@@ -149,7 +172,7 @@ cv.addEventListener('pointerdown', e => {
   if (!ejecting && L.isHole(g, ...sq) && !L.pieceAt(g, ...sq)) return patch(sq);
   const hitp = nearest(a.x, a.y);
   if (!hitp) return;
-  if (ejecting) { const m = middle(hitp.p); L.eject(g, hitp.p); puff(...m, 24, ['#ff7a2f', '#ffd23f', '#6b5c62'], 50); say(`-${g.rules.ejectDamage} hull`, ...m); shake = 4; SFX.boom(); setEject(false); changed(); finish(); return; }
+  if (ejecting) { const c = middle(hitp.p); L.eject(g, hitp.p); puff(...c, 24, ['#ff7a2f', '#ffd23f', '#6b5c62'], 50); say(`-${g.rules.ejectDamage} hull`, ...c); shake = 4; SFX.boom(); setEject(false); changed(); finish(); return; }
   if (e.button === 2) return turnPiece(hitp.p, hitp.c);
   cv.setPointerCapture(e.pointerId);
   drag = { id: e.pointerId, ...hitp, sx: a.x, sy: a.y, px: hitp.p.x, py: hitp.p.y, cx: e.clientX, cy: e.clientY, moved: false, fx: a.x, fy: a.y };
@@ -204,8 +227,8 @@ addEventListener('keydown', e => {
 
 // ---- screens
 function open(id) { for (const d of document.querySelectorAll('dialog')) if (d.open) d.close(); $(id).showModal(); }
-function play() { for (const d of document.querySelectorAll('dialog')) if (d.open) d.close(); running = !g.over; }
-function pause() { running = false; drop(); $('resume').hidden = !!g.over; open('pause'); }
+function play() { for (const d of document.querySelectorAll('dialog')) if (d.open) d.close(); running = !m.over; }
+function pause() { running = false; drop(); $('resume').hidden = !!m.over; open('pause'); }
 function setEject(on) { ejecting = on; $('eject').setAttribute('aria-pressed', on); $('eject').textContent = on ? 'Pick one' : 'Eject'; }
 $('start').onclick = () => { wake(); play(); };
 $('resume').onclick = play;
@@ -215,9 +238,9 @@ $('restart').onclick = $('again').onclick = () => { wake(); begin(); play(); };
 $('fire').onclick = fire;
 $('eject').onclick = () => running && setEject(!ejecting);
 $('sound').onclick = () => { tune.sound = !tune.sound; keep(); labels(); };
-for (const d of document.querySelectorAll('dialog')) d.addEventListener('cancel', e => { e.preventDefault(); if (d.id === 'pause' && !g.over) play(); });
+for (const d of document.querySelectorAll('dialog')) d.addEventListener('cancel', e => { e.preventDefault(); if (d.id === 'pause' && !m.over) play(); });
 function labels() { $('price').textContent = tune.repairCost; for (const k of KEYS) { $(k).value = tune[k]; document.querySelector(`[for=${k}] span`).textContent = tune[k]; } $('sound').textContent = 'Sound: ' + (tune.sound ? 'on' : 'off'); }
-for (const k of KEYS) $(k).oninput = () => { tune[k] = +$(k).value; if (k !== 'size') g.rules[k] = tune[k]; keep(); labels(); };
+for (const k of KEYS) $(k).oninput = () => { tune[k] = +$(k).value; if (k !== 'size') g.rules[k] = foe.rules[k] = tune[k]; keep(); labels(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden && running) pause(); });
 
 // ---- drawing
@@ -254,22 +277,45 @@ function crate(p, dt, time) {
 }
 function box(c, x, y, w, h) { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); }
 
+function enemyShip(dt, time) { // their ship, and their real hold in miniature
+  const k = cellMini(), [X, Y] = [geo.ship[0] + MINI.x, geo.ship[1] + MINI.y], S = MINI.size;
+  ctx.drawImage(enemy, ...geo.ship);
+  ctx.save(); ctx.beginPath(); ctx.rect(X, Y, S, S); ctx.clip();
+  for (const [x, y] of foe.holes) { box('#1c1420', X + x * k, Y + y * k, k, k); box('#2b8a8f', X + x * k + .6, Y + y * k + .6, k - 1.2, k - 1.2); }
+  const lit = new Set(L.missiles(foe).flatMap(r => r.ids));
+  for (const p of foe.pieces) {
+    let v = foeView.get(p.id);
+    if (!v) foeView.set(p.id, v = { x: p.x, y: p.y - 1 });
+    const c = Math.min(1, dt * 12); v.x += (p.x - v.x) * c; v.y += (p.y - v.y) * c;
+    const s = sprite(p.shape, p.r), z = k / Q;
+    ctx.drawImage(s.img, X + v.x * k - s.ox * z, Y + v.y * k - s.oy * z, s.img.width * z, s.img.height * z);
+    if (lit.has(p.id) && time * 6 % 2 < 1) { ctx.globalAlpha = .5; for (const [a, b] of L.cellsOf(p)) box('#ffd23f', X + (v.x + a) * k, Y + (v.y + b) * k, k, k); ctx.globalAlpha = 1; }
+  }
+  for (const { cells } of foe.incoming) { ctx.globalAlpha = .6; for (const [x, y] of cells) box('#ff3b2f', X + x * k, Y + y * k, k, k); ctx.globalAlpha = 1; }
+  ctx.restore();
+  for (const id of foeView.keys()) if (!foe.pieces.some(p => p.id === id)) foeView.delete(id);
+}
+
 let last = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(.05, (now - last) / 1000 || 0), time = now / 1000; last = now;
-  if (running) L.tick(g, dt).forEach(arrived);
+  if (running) {
+    L.tick(g, dt).forEach(arrived);
+    if (running) L.tick(foe, dt).forEach(theirs);
+    if (running) botTurn(dt);
+  }
   for (const id of view.keys()) if (!g.pieces.some(p => p.id === id)) view.delete(id);
 
   const j = calm ? 0 : shake; shake = Math.max(0, shake - dt * 16);
   ctx.setTransform(scale, 0, 0, scale, (Math.random() - .5) * j * scale, (Math.random() - .5) * j * scale);
   ctx.imageSmoothingEnabled = false;
   const W = geo.w;
-  box('#8fd3d6', -9, -9, W + 18, 41); box('#14636b', -9, 32, W + 18, geo.h);
-  box('#c4ecea', 6, 18, 26, 4); box('#c4ecea', 12, 15, 14, 4); box('#c4ecea', W - 24, 15, 18, 3);
-  ctx.drawImage(enemy, W * .62 - 28, 11 + (calm ? 0 : Math.round(Math.sin(time * 1.3))));
-  box('#14636b', -9, 33, W + 18, 8);
-  for (let i = 0; i < 12; i++) box(i % 2 ? '#2b8a8f' : '#5fb9b6', ((i * 23 + (calm ? 0 : time * (i % 2 ? 4 : 7))) % (W + 12)) - 8, 33 + i % 3 * 2, 8, 1);
+  box('#8fd3d6', -9, -9, W + 18, 47); box('#14636b', -9, 38, W + 18, geo.h);
+  box('#c4ecea', 3, 20, 18, 4); box('#c4ecea', 7, 17, 10, 4);
+  enemyShip(dt, time);
+  box('#14636b', -9, 45, W + 18, 8);
+  for (let i = 0; i < 12; i++) box(i % 2 ? '#2b8a8f' : '#5fb9b6', ((i * 23 + (calm ? 0 : time * (i % 2 ? 4 : 7))) % (W + 12)) - 8, 45 + i % 3 * 2, 8, 1);
   ctx.drawImage(back, 0, 0);
   for (const [x, y] of g.holes) ctx.drawImage(hole, px(x), py(y));
 
@@ -305,8 +351,8 @@ function frame(now) {
   }
   if (drag) crate(drag.p, dt, time);
 
-  if (g.shell) { // where the next shell will land, closing in
-    const { cells, left } = g.shell, [mx, my] = blastMiddle(cells), has = (a, b) => cells.some(c => c[0] === a && c[1] === b);
+  for (const { cells, left } of g.incoming) { // where their missiles will land
+    const [mx, my] = blastMiddle(cells), has = (a, b) => cells.some(c => c[0] === a && c[1] === b);
     ctx.globalAlpha = calm ? .35 : .25 + .2 * Math.sin(time * (left < 1.5 ? 22 : 10));
     for (const [a, b] of cells) box('#ff3b2f', px(a), py(b), Q, Q);
     ctx.globalAlpha = 1;
@@ -316,14 +362,18 @@ function frame(now) {
       if (!has(a, b - 1)) box(c, x, y, Q, t); if (!has(a, b + 1)) box(c, x, y + Q - t, Q, t);
     }
     box('#2a1f2d', mx - 5, my - 2, 10, 4); box('#2a1f2d', mx - 2, my - 5, 4, 10); box('#ff3b2f', mx - 4, my - 1, 8, 2); box('#ff3b2f', mx - 1, my - 4, 2, 8);
-    if (left < .6) { const t = 1 - left / .6, sx = W * .62 + (mx - W * .62) * t, sy = 20 + (my - 20) * t - Math.sin(t * Math.PI) * 14; box('#2a1f2d', sx - 4, sy - 4, 8, 8); box('#d86a8a', sx - 3, sy - 3, 6, 6); box('#fff4dc', sx - 2, sy - 2, 2, 2); }
+    if (left < .8) {
+      const t = 1 - left / .8, [ax, ay] = onMini(foe.rules.size / 2, 2), x = ax + (mx - ax) * t, y = ay + (my - ay) * t * t, k = .4 + .6 * t;
+      puff(x, y - 10 * k, 1, ['#fff4dc', '#ffd23f', '#ff7a2f'], 12);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI - Math.atan2(mx - ax, my - ay)); ctx.scale(k, k); ctx.drawImage(rocket, -8, -10); ctx.restore();
+    }
   }
 
   for (const f of flights) {
-    f.t += dt * 1.5; const t = Math.min(1, f.t), e = t * t, tx = W * .62, x = f.x0 + (tx - f.x0) * e, y = f.y0 + (14 - f.y0) * e;
-    const s = 1 - .6 * t; puff(x, y + 20 * s, 2, ['#fff4dc', '#ffd23f', '#ff7a2f'], 14);
-    ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(tx - f.x0, f.y0 - 14)); ctx.scale(s, s); ctx.drawImage(rocket, -8, -24); ctx.restore();
-    if (t === 1) { f.done = true; hit(f); }
+    f.t += dt * 1.5; const t = Math.min(1, f.t), e = t * t, { tx, ty } = f, x = f.x0 + (tx - f.x0) * e, y = f.y0 + (ty - f.y0) * e;
+    const s = 1 - .7 * t; puff(x, y + 20 * s, 2, ['#fff4dc', '#ffd23f', '#ff7a2f'], 14);
+    ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(tx - f.x0, f.y0 - ty)); ctx.scale(s, s); ctx.drawImage(rocket, -8, -24); ctx.restore();
+    if (t === 1) f.done = true;
   }
   flights = flights.filter(f => !f.done);
   for (const b of bits) { b.life -= dt; b.x += b.vx * dt; b.y += b.vy * dt; b.vx *= .96; b.vy *= .96; box(b.c, b.x, b.y, b.r, b.r); }
@@ -336,11 +386,12 @@ function frame(now) {
 // ---- go. A new version of the page picks up the match, paused.
 function boot(saved) {
   labels();
-  begin(saved?.g);
+  const old = saved?.m?.foe && !saved.m.over ? saved.m : null; // matches from before the bot start over
+  begin(old);
   requestAnimationFrame(frame);
-  if (saved?.g && !saved.g.over) pause(); else if (saved?.g) begin(), open('intro'); else open('intro');
+  if (old) pause(); else open('intro');
 }
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ g }));
+hot?.snapshot?.(() => ({ m }));
 if (hot?.ready) hot.ready(boot); else boot(hot?.data);
-window.stowaway = { get g() { return g; }, changed }; // for poking at from the console
+window.stowaway = { get m() { return m; }, get g() { return g; }, changed }; // for poking at from the console

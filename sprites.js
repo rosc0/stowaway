@@ -77,11 +77,15 @@ export const rocket = (() => { // the finished missile, in flight
   return c;
 })();
 
+// The other ship, with a cutaway window (30 x 30 at MINI) that shows its hold.
+export const MINI = { x: 30, y: 1, size: 30 };
 export const enemy = (() => {
-  const c = canvas(56, 24), x = c.getContext('2d');
-  rect(x, '#2b2350', 2, 15, 52, 2); rect(x, '#4b3a86', 4, 16, 48, 5); rect(x, '#3a2c6b', 7, 20, 42, 4);
-  rect(x, '#f3e6d0', 38, 6, 10, 9); rect(x, '#2b2350', 39, 8, 8, 2); rect(x, '#d86a8a', 41, 1, 4, 5); rect(x, '#2b2350', 41, 1, 4, 1);
-  [[8,'#d86a8a'],[16,'#e9b44c'],[24,'#58a08c']].forEach(([a, col], i) => { rect(x, '#2b2350', a - 1, 8 - i % 2 * 3, 8, 7 + i % 2 * 3); rect(x, col, a, 9 - i % 2 * 3, 6, 6 + i % 2 * 3); });
+  const c = canvas(86, 36), x = c.getContext('2d'), ink = '#2b2350';
+  [[10,'#d86a8a',9],[18,'#58a08c',6]].forEach(([a, col, y]) => { rect(x, ink, a - 1, y - 1, 9, 22 - y); rect(x, col, a, y, 7, 20 - y); rect(x, '#0002', a + 5, y, 2, 20 - y); });
+  rect(x, ink, 65, 5, 13, 15); rect(x, '#f3e6d0', 66, 6, 11, 14); rect(x, ink, 67, 8, 9, 3); rect(x, '#8fd3d6', 68, 9, 3, 1);
+  rect(x, ink, 68, 0, 6, 6); rect(x, '#d86a8a', 69, 1, 4, 5);
+  for (let y = 0; y < 17; y++) { const a = Math.floor(y * .6); rect(x, ink, 2 + a, 19 + y, 82 - a * 1.5, 1); rect(x, y < 2 ? '#7a63bd' : y > 12 ? '#3a2c6b' : '#4b3a86', 3 + a, 19 + y, 80 - a * 1.5, 1); }
+  rect(x, ink, MINI.x - 2, MINI.y - 1, MINI.size + 4, MINI.size + 3); rect(x, '#3a2c3e', MINI.x, MINI.y, MINI.size, MINI.size);
   return c;
 })();
 
