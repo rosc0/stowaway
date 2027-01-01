@@ -3,7 +3,7 @@ import * as L from './logic.js';
 import * as Bot from './bot.js';
 import { createLobby, pack, tidyName, tidyRoom } from './lobby.js';
 import { link } from './net.js';
-import { Q, MINI, sprite, rocket, enemy, hole, backdrop } from './sprites.js';
+import { Q, MINI, sprite, paint, rocket, enemy, hole, backdrop } from './sprites.js';
 
 const $ = id => document.getElementById(id);
 const stage = $('stage'), cv = $('c'), ctx = cv.getContext('2d');
@@ -94,11 +94,11 @@ const onMini = (x, y) => [geo.ship[0] + MINI.x + x * cellMini(), geo.ship[1] + M
 const centre = cells => [cells.reduce((s, c) => s + c[0], 0) / cells.length + .5, cells.reduce((s, c) => s + c[1], 0) / cells.length + .5];
 
 function arrived(e) {
-  if (m.net && (e.blast || e.jam)) m.net.events.push({ n: ++m.net.n, c: e.blast || [], d: e.damage || g.rules.jamDamage });
+  if (m.net && (e.blast || e.jam)) m.net.events.push({ n: ++m.net.n, c: e.blast || [], d: e.damage || g.rules.jamDamage, r: e.blast && e.smashed.some(L.isRocket) ? 1 : 0 });
   if (e.blast) {
     const [x, y] = blastMiddle(e.blast);
     if (drag && e.smashed.includes(drag.p)) drag = null;
-    shake = 5 + e.blast.length; SFX.boom(); say(`-${e.damage}`, x, y - 2, '#ff8a66'); if (e.smashed.length) say('Smashed!', x, y + 9);
+    shake = 5 + e.blast.length; SFX.boom(); say(`-${e.damage}`, x, y - 2, '#ff8a66'); if (e.smashed.length) say(e.smashed.some(L.isRocket) ? 'Rocket lost!' : 'Smashed!', x, y + 9);
     for (const c of e.blast) puff(px(c[0] + .5), py(c[1] + .5), 16, ['#ff7a2f', '#ffd23f', '#5fb9b6', '#b18f63'], 55);
   } else if (e.jam) {
     if (e.hole) puff(px(e.hole[0] + .5), py(e.hole[1] + .5), 18, ['#5fb9b6', '#6f5873', '#fff4dc'], 40);
@@ -110,7 +110,7 @@ function arrived(e) {
 function theirs(e) { // the same events, over on their ship
   if (e.blast) {
     const [x, y] = onMini(...centre(e.blast));
-    shake = 3; SFX.boom(); say(`-${e.damage}`, x, y + 2, '#ffd23f');
+    shake = 3; SFX.boom(); say(`-${e.damage}`, x, y + 2, '#ffd23f'); if (e.rocket || e.smashed?.some(L.isRocket)) { say('Rocket hit!', x, y + 13, '#ff8a66'); beep(620, 1240, .15, 'square', .05, .1); }
     for (const c of e.blast) puff(...onMini(c[0] + .5, c[1] + .5), 9, ['#ff7a2f', '#ffd23f', '#fff4dc'], 28);
   } else if (e.jam) puff(...onMini(1, 0), 10, ['#ff7a2f', '#6b5c62'], 20);
   changed(); finish();
@@ -136,7 +136,7 @@ function fire() {
     if (m.net) m.net.shots.push({ n: ++m.net.n, c: r.shot.cells, d: r.damage });
     const mid = from[i], [tx, ty] = onMini(...centre(r.shot.cells));
     mid.forEach(([x, y]) => puff(x, y, 10, ['#fff4dc', '#c9b9b2', '#ffd23f'], 45));
-    flights.push({ x: mid[0][0], y: mid[0][1], x0: mid[0][0], y0: mid[0][1], t: 0, tx, ty });
+    flights.push({ x: mid[0][0], y: mid[0][1], x0: mid[0][0], y0: mid[0][1], t: 0, tx, ty, d: r.damage });
   });
   SFX.launch(); changed(); tell();
 }
@@ -165,12 +165,17 @@ function nearest(x, y) { // a thumb is allowed to miss by a bit
   return best;
 }
 function turnPiece(p, c) {
-  const from = { x: p.x, y: p.y }, v = look(p), before = ready.length;
-  if (L.rotate(g, p, ...c, drag?.p === p)) { v.spin -= Math.PI / 2; v.pivot = c.map(n => n + .5); v.x = p.x; v.y = p.y; v.path = []; SFX.turn(); linked(before); }
+  const v = look(p), held = drag?.p === p;
+  if (L.rotate(g, p, ...c, held)) { v.spin -= Math.PI / 2; v.pivot = c.map(n => n + .5); v.x = p.x; v.y = p.y; v.path = []; SFX.turn(); if (!held) lock(p); changed(); }
   else { v.wob = .25; SFX.stuck(); }
-  return from;
 }
-function linked(before) { changed(); if (ready.length > before) { SFX.link(); for (const id of ready.at(-1).ids) puff(...middle(g.pieces.find(p => p.id === id)), 6, ['#ffd23f', '#fff4dc']); } }
+function lock(p) { // put down against other parts: they join for good
+  const clamps = L.contacts(g, p).map(c => c.port);
+  if (!L.bond(g, p)) return;
+  for (const [x, y, dx, dy] of clamps) puff(px(x + .5 + dx / 2), py(y + .5 + dy / 2), 10, ['#ffd23f', '#fff4dc'], 35);
+  if (L.missiles(g).some(r => r.ids[0] === p.id)) { SFX.link(); beep(1040, 1040, .18, 'square', .05, .16); say('Ready!', ...middle(p), '#ffd23f'); }
+  else SFX.link();
+}
 
 cv.addEventListener('pointerdown', e => {
   wake(); e.preventDefault();
@@ -194,10 +199,10 @@ cv.addEventListener('pointermove', e => {
   drag.moved = true; follow();
 });
 function follow() {
-  const { p } = drag, n = g.rules.size, before = ready.length;
+  const { p } = drag, n = g.rules.size;
   const tx = drag.px + drag.fx - drag.sx, ty = Math.min(drag.py + drag.fy - drag.sy, n + 1);
   const path = L.slide(g, p, tx, ty);
-  if (path.length) { look(p).path.push(...path); look(p).rate = 0; SFX.step(); linked(before); }
+  if (path.length) { look(p).path.push(...path); look(p).rate = 0; SFX.step(); changed(); }
   drag.lean = [tx - p.x, ty - p.y];
 }
 function turnHeld() {
@@ -214,6 +219,7 @@ function rest(p) { // put a crate down, on solid floor
   const how = L.settle(g, p), v = look(p);
   if (how === 'moved') { v.path.push([p.x, p.y]); v.rate = 18; SFX.step(); }
   if (how === 'sank') { const m = middle(p); puff(...m, 18, ['#5fb9b6', '#fff4dc'], 40); say('Sank', ...m); SFX.boom(); }
+  else lock(p);
   changed();
 }
 function drop() { if (drag) { const { p } = drag; drag = null; if (g.pieces.includes(p)) rest(p); } }
@@ -221,8 +227,8 @@ function letGo(e) {
   if (!drag || e.pointerId !== drag.id) return;
   const { p, c, moved } = drag; drag = null;
   if (!moved) { if (e.type === 'pointerup') turnPiece(p, c); return; }
-  const m = middle(p), before = ready.length, coins = L.dropIntoChute(g, p);
-  if (!coins) { rest(p); linked(before); }
+  const m = middle(p), coins = L.dropIntoChute(g, p);
+  if (!coins) rest(p);
   else { puff(m[0], geo.chute + 4, 18, ['#b18f63', '#c9c2cf', '#ffd23f'], 45); say(`+${coins}`, m[0], geo.chute - 4, '#ffd23f'); SFX.scrap(); shake = 2; changed(); }
 }
 cv.addEventListener('pointerup', letGo); cv.addEventListener('pointercancel', letGo);
@@ -289,7 +295,7 @@ function startNet(opp) {
 function theirState(s) {
   const net = m.net; if (!net || net.done) return;
   Object.assign(foe, { hull: s.hull, holes: s.holes, pieces: s.pieces, incoming: s.incoming }); foe.stats.launched = s.launched;
-  for (const e of s.events) if (e.n > net.event) { net.event = e.n; theirs(e.c.length ? { blast: e.c, damage: e.d } : { jam: true }); }
+  for (const e of s.events) if (e.n > net.event) { net.event = e.n; theirs(e.c.length ? { blast: e.c, damage: e.d, rocket: !!e.r } : { jam: true }); }
   for (const e of s.shots) if (e.n > net.shot) { net.shot = e.n; if (!m.over) { g.incoming.push({ cells: e.c, left: g.rules.warning, damage: Math.min(e.d, 99) }); incoming(); } }
   changed(); finish();
 }
@@ -364,12 +370,16 @@ function chase(p, v, dt) {
   return [x + v.lx, y + v.ly];
 }
 function crate(p, dt, time) {
-  const v = look(p), [x, y] = chase(p, v, dt), s = sprite(p.shape, p.r), held = drag?.p === p && drag.moved;
+  const v = look(p), [x, y] = chase(p, v, dt), held = drag?.p === p && drag.moved;
   ctx.save(); ctx.translate(px(x), py(y));
   const a = v.spin + (v.wob ? Math.sin(v.wob * 60) * v.wob * .5 : 0);
   if (a) { const q = v.pivot && v.spin ? [(v.pivot[0] - p.x) * Q, (v.pivot[1] - p.y) * Q] : [Q / 2, Q / 2]; ctx.translate(...q); ctx.rotate(a); ctx.translate(-q[0], -q[1]); }
   if (held) { ctx.globalAlpha = .35; ctx.filter = 'none'; ctx.fillStyle = '#000'; for (const c of L.cellsOf(p)) ctx.fillRect(c[0] * Q + 2, c[1] * Q + 4, Q, Q); ctx.globalAlpha = 1; ctx.translate(0, -1); }
-  ctx.drawImage(s.img, -s.ox, -s.oy);
+  paint(ctx, p);
+  for (const [a, b, dx, dy] of L.clampsOf({ ...p, x: 0, y: 0 })) { // where its parts are locked together
+    const cx = (a + .5 + dx / 2) * Q, cy = (b + .5 + dy / 2) * Q, w = dx ? 4 : 12, h = dx ? 12 : 4;
+    box('#2a1f2d', cx - w / 2 - 1, cy - h / 2 - 1, w + 2, h + 2); box('#ffd23f', cx - w / 2, cy - h / 2, w, h); box('#a8702a', cx - w / 2, cy + h / 2 - 1, w, 1);
+  }
   const lit = ready.some(m => m.ids.includes(p.id));
   if (lit || held || ejecting) {
     ctx.globalAlpha = lit ? .55 + .45 * Math.sin(time * 9) : .9; ctx.fillStyle = ejecting || (held && L.overHole(g, p)) ? '#ff6a4d' : lit ? '#ffd23f' : '#fff4dc';
@@ -377,6 +387,12 @@ function crate(p, dt, time) {
     for (const [a, b] of cs) { const X = a * Q, Y = b * Q; if (!has(a - 1, b)) ctx.fillRect(X, Y, 1, Q); if (!has(a + 1, b)) ctx.fillRect(X + Q - 1, Y, 1, Q); if (!has(a, b - 1)) ctx.fillRect(X, Y, Q, 1); if (!has(a, b + 1)) ctx.fillRect(X, Y + Q - 1, Q, 1); }
   }
   ctx.restore();
+}
+const locks = [];
+function power(p) { // how hard it would hit
+  const v = look(p), cs = L.cellsOf(p), [a, b] = cs[Math.floor(cs.length / 2)], x = px(v.x + a + .5) + (v.lx || 0) * Q, y = py(v.y + b + .5) + (v.ly || 0) * Q, text = String(L.powerOf(g, p));
+  ctx.font = '700 9px "Pixelify Sans",monospace'; ctx.textAlign = 'center';
+  box('#2a1f2d', x - 3 - text.length * 3, y - 6, 6 + text.length * 6, 12); ctx.fillStyle = L.portsOf(p).length ? '#fff4dc' : '#ffd23f'; ctx.fillText(text, x, y + 3);
 }
 function box(c, x, y, w, h) { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); }
 
@@ -390,8 +406,8 @@ function enemyShip(dt, time) { // their ship, and their real hold in miniature
     let v = foeView.get(p.id);
     if (!v) foeView.set(p.id, v = { x: p.x, y: p.y - 1 });
     const c = Math.min(1, dt * 12); v.x += (p.x - v.x) * c; v.y += (p.y - v.y) * c;
-    const s = sprite(p.shape, p.r), z = k / Q;
-    ctx.drawImage(s.img, X + v.x * k - s.ox * z, Y + v.y * k - s.oy * z, s.img.width * z, s.img.height * z);
+    ctx.save(); ctx.translate(X + v.x * k, Y + v.y * k); paint(ctx, p, k / Q); ctx.restore();
+    if (L.isRocket(p)) for (const [a, b, dx, dy] of L.clampsOf({ ...p, x: 0, y: 0 })) box('#ffd23f', X + (v.x + a + .5 + dx / 2) * k - 1, Y + (v.y + b + .5 + dy / 2) * k - 1, 2, 2);
     if (lit.has(p.id) && time * 6 % 2 < 1) { ctx.globalAlpha = .5; for (const [a, b] of L.cellsOf(p)) box('#ffd23f', X + (v.x + a) * k, Y + (v.y + b) * k, k, k); ctx.globalAlpha = 1; }
   }
   for (const { cells } of foe.incoming) { ctx.globalAlpha = .6; for (const [x, y] of cells) box('#ff3b2f', X + x * k, Y + y * k, k, k); ctx.globalAlpha = 1; }
@@ -449,13 +465,15 @@ function frame(now) {
     if (spot) { ctx.globalAlpha = .4; for (const [x, y] of L.cellsOf(drag.p)) box('#fff4dc', px(x + spot[0]) + 2, py(y + spot[1]) + 2, Q - 4, Q - 4); ctx.globalAlpha = 1; }
   }
   for (const p of g.pieces) if (drag?.p !== p) crate(p, dt, time);
-  for (const [x, y, dx, dy] of L.joints(g)) { // clamps where parts join
-    const a = px(x + .5 + dx / 2), b = py(y + .5 + dy / 2), w = dx ? 4 : 10, h = dx ? 10 : 4;
-    box('#2a1f2d', a - w / 2 - 1, b - h / 2 - 1, w + 2, h + 2); box('#ffd23f', a - w / 2, b - h / 2, w, h);
+  for (const p of g.pieces) if (L.isRocket(p) && drag?.p !== p) power(p);
+  if (drag?.moved) for (const { port: [x, y, dx, dy] } of L.contacts(g, drag.p)) { // let go here and these will lock
+    const a = px(x + .5 + dx / 2), b = py(y + .5 + dy / 2), o = 9 + (calm ? 0 : 2 * Math.sin(time * 14));
+    locks.push([a, b, o]);
   }
-  if (drag) crate(drag.p, dt, time);
+  if (drag) { crate(drag.p, dt, time); if (L.isRocket(drag.p)) power(drag.p); }
+  for (const [a, b, o] of locks.splice(0)) { box('#2a1f2d', a - o - 1, b - 3, 2 * o + 2, 6); box('#2a1f2d', a - 3, b - o - 1, 6, 2 * o + 2); box('#7ddc8a', a - o, b - 2, 2 * o, 4); box('#7ddc8a', a - 2, b - o, 4, 2 * o); }
 
-  for (const { cells, left } of g.incoming) { // where their missiles will land
+  for (const { cells, left, damage } of g.incoming) { // where their missiles will land
     const [mx, my] = blastMiddle(cells), has = (a, b) => cells.some(c => c[0] === a && c[1] === b);
     ctx.globalAlpha = calm ? .35 : .25 + .2 * Math.sin(time * (left < 1.5 ? 22 : 10));
     for (const [a, b] of cells) box('#ff3b2f', px(a), py(b), Q, Q);
@@ -469,7 +487,7 @@ function frame(now) {
     if (left < .8) {
       const t = 1 - left / .8, [ax, ay] = onMini(foe.rules.size / 2, 2), x = ax + (mx - ax) * t, y = ay + (my - ay) * t * t, k = .4 + .6 * t;
       puff(x, y - 10 * k, 1, ['#fff4dc', '#ffd23f', '#ff7a2f'], 12);
-      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI - Math.atan2(mx - ax, my - ay)); ctx.scale(k, k); ctx.drawImage(rocket, -8, -10); ctx.restore();
+      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI - Math.atan2(mx - ax, my - ay)); ctx.scale(k, k); ctx.drawImage(rocket(damage), -8, -10); ctx.restore();
     }
   }
 
@@ -481,7 +499,7 @@ function frame(now) {
     else if (lob) { x0 = tx - 20; y0 = -30; }
     const e = t * t, x = x0 + (tx - x0) * e, y = y0 + (ty - y0) * e, s = lob && f.t > late ? .35 : 1 - .7 * t;
     puff(x, y + (ty > y0 ? -20 : 20) * s, 2, ['#fff4dc', '#ffd23f', '#ff7a2f'], 14);
-    ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(tx - x0, y0 - ty)); ctx.scale(s, s); ctx.drawImage(rocket, -8, -24); ctx.restore();
+    ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(tx - x0, y0 - ty)); ctx.scale(s, s); const img = rocket(f.d); ctx.drawImage(img, -8, -img.height / 2); ctx.restore();
     if (f.t >= Math.max(.67, lob)) f.done = true;
   }
   flights = flights.filter(f => !f.done);

@@ -1,5 +1,5 @@
 // All the pixel art, drawn in code. One hold square is 16 x 16 art pixels.
-import { SHAPES, cellsOf, spun } from './logic.js';
+import { SHAPES, cellsOf, partsOf, spun } from './logic.js';
 
 export const Q = 16;
 const PAL = { // [fill, light edge, dark edge, slat]
@@ -20,6 +20,16 @@ const ART = { // each draws facing up in a 16 x 16 box
   },
   collar(x) {
     tube(x, '#5c1a22', '#e0503c', '#a8352f'); rect(x, '#2a1f2d', 2, 11, 12, 3); rect(x, '#ffd23f', 3, 12, 10, 1);
+  },
+  cap(x) { // the whole nose in one square
+    [2,3,3,4,4,5,5,5,6,6,6,6].forEach((h, y) => { rect(x, '#5c1a22', 8 - h - 1, y, h * 2 + 2, 1); rect(x, '#e0503c', 8 - h, y, h * 2, 1); rect(x, '#a8352f', 8 + Math.ceil(h / 2), y, Math.floor(h / 2), 1); });
+    rect(x, '#5c1a22', 6, 0, 4, 1); rect(x, '#ffd23f', 7, 1, 2, 2); rect(x, '#2a1f2d', 2, 12, 12, 4); rect(x, '#ffd23f', 3, 13, 10, 2);
+  },
+  red(x) { tube(x, '#5c1a22', '#e0503c', '#a8352f'); rect(x, '#ff8a66', 4, 0, 2, 16); },
+  tank(x) { tube(x, '#16233f', '#cfe6f2', '#8fb4cf'); rect(x, '#3273b4', 3, 4, 10, 2); rect(x, '#3273b4', 3, 10, 10, 2); rect(x, '#234a80', 10, 4, 3, 2); rect(x, '#234a80', 10, 10, 3, 2); },
+  elbow(x) { // in from the top, out to the right
+    rect(x, '#6b5c62', 2, 0, 12, 14); rect(x, '#6b5c62', 2, 2, 14, 12); rect(x, '#ffffff', 3, 0, 10, 13); rect(x, '#ffffff', 3, 3, 13, 10);
+    rect(x, '#c6bab4', 3, 10, 13, 3); rect(x, '#e0503c', 3, 3, 3, 10); rect(x, '#a8352f', 3, 10, 10, 3); rect(x, '#8a7b80', 11, 4, 1, 1);
   },
   tube(x) {
     tube(x, '#6b5c62', '#ffffff', '#c6bab4'); rect(x, '#e0503c', 3, 6, 10, 3); rect(x, '#a8352f', 10, 6, 3, 3);
@@ -61,9 +71,9 @@ export function sprite(shape, r) {
       else { rect(x, dark, X + 5, Y + 5, 6, 6); rect(x, light, X + 6, Y + 6, 4, 4); rect(x, fill, X + 7, Y + 7, 3, 3); }
     }
   }
-  for (const [p, q, art] of s.spine) {
+  for (const [p, q, art, rot = 0] of s.spine) {
     const [a, b] = spun([p, q], r);
-    x.save(); x.translate((a - minX) * Q + Q / 2, (b - minY) * Q + Q / 2); x.rotate(r * Math.PI / 2); x.translate(-Q / 2, -Q / 2);
+    x.save(); x.translate((a - minX) * Q + Q / 2, (b - minY) * Q + Q / 2); x.rotate((r + rot) * Math.PI / 2); x.translate(-Q / 2, -Q / 2);
     ART[art](x); x.restore();
   }
   const out = { img, ox: -minX * Q, oy: -minY * Q };
@@ -71,11 +81,24 @@ export function sprite(shape, r) {
   return out;
 }
 
-export const rocket = (() => { // the finished missile, in flight
-  const c = canvas(Q, Q * 3), x = c.getContext('2d');
-  ['tip', 'tube', 'bell'].forEach((a, i) => { x.save(); x.translate(0, i * Q); ART[a](x); x.restore(); });
-  return c;
-})();
+// Draw a crate or a whole rocket with its own (0,0) square at the origin. z: size of an art pixel.
+export function paint(ctx, p, z = 1) {
+  for (const q of partsOf(p)) {
+    const s = sprite(q.shape, (q.r + p.r) & 3), [x, y] = spun([q.x, q.y], p.r);
+    ctx.drawImage(s.img, (x * Q - s.ox) * z, (y * Q - s.oy) * z, s.img.width * z, s.img.height * z);
+  }
+}
+
+// A missile in flight, as long as it is strong.
+const flying = [];
+export function rocket(damage) {
+  const n = Math.max(2, Math.min(7, Math.round(Math.sqrt(damage)) + 1));
+  return flying[n] ||= (() => {
+    const c = canvas(Q, Q * n), x = c.getContext('2d');
+    for (let i = 0; i < n; i++) { x.save(); x.translate(0, i * Q); ART[i === 0 ? 'tip' : i === n - 1 ? 'bell' : 'tube'](x); x.restore(); }
+    return c;
+  })();
+}
 
 // The other ship, with a cutaway window (30 x 30 at MINI) that shows its hold.
 export const MINI = { x: 30, y: 1, size: 30 };

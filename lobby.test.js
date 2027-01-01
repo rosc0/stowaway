@@ -72,7 +72,11 @@ test('rubbish from strangers is ignored', () => {
   assert.equal(r.log.Ana.state.length, 0);
   const good = pack(L.newSide({}, 1), { shots: [], events: [] });
   assert.ok(unpack(good));
-  for (const bad of [{ h: 1e9 }, { p: [[1, 99, 0, 0, 0]] }, { o: [[9, 9]] }, { s: [{ n: 1, c: 'x', d: 1 }] }, { p: Array(99).fill([1, 1, 1, 1, 1]) }]) assert.equal(unpack({ ...good, ...bad }), null);
+  const g = L.newSide({}, 1); g.pieces = [];
+  for (const a of [['noseShort', 0, 0], ['bodyCorner', 0, 1], ['engineTiny', 2, 2, 3]]) L.bond(g, L.add(g, ...a));
+  const sent = unpack(JSON.parse(JSON.stringify(pack(g, { shots: [], events: [] })))); // a whole rocket survives the trip
+  assert.deepEqual(sent.pieces, g.pieces); assert.equal(L.missiles({ ...g, pieces: sent.pieces }).length, 1);
+  for (const bad of [{ h: 1e9 }, { p: [[1, 0, 0, 0, [[99, 0, 0, 0]]]] }, { p: [[1, 0, 0, 0, []]] }, { p: [[1, 0, 0, 0, 'x']] }, { o: [[9, 9]] }, { s: [{ n: 1, c: 'x', d: 1 }] }, { p: Array(99).fill([1, 1, 1, 1, 1]) }]) assert.equal(unpack({ ...good, ...bad }), null);
   assert.equal(tidyName('<b>Zoë</b> O\'Neil-Smythe'), 'bZoëb O\'Neil');
   assert.equal(tidyRoom(' Ross\'s House! '), 'ross-s-house');
 });

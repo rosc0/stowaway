@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Stowaway</title>
-<meta name="claude:search" content="Stowaway is a frantic pixel art puzzle game. Crates arrive by conveyor into a tiny ship's cargo hold; you drag to slide them, tap to turn them, join a nose, body and engine into a missile, and launch it at an enemy ship. A computer opponent builds missiles in its own visible hold and fires back, punching holes in your floor. Scrap pays for patches. Unwanted crates go down a scrap chute. Play the computer, or join a room by name and play a friend on another phone, in the spirit of sokoban and sliding block puzzles.">
+<meta name="claude:search" content="Stowaway is a frantic pixel art puzzle game. Crates arrive by conveyor into a tiny ship's cargo hold; you drag to slide them, tap to turn them, lock noses, middles, corners and engines into rockets where longer is stronger, and launch them at an enemy ship. A computer opponent builds missiles in its own visible hold and fires back, punching holes in your floor. Scrap pays for patches. Unwanted crates go down a scrap chute. Play the computer, or join a room by name and play a friend on another phone, in the spirit of sokoban and sliding block puzzles.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&display=swap">
 <style>
@@ -45,11 +45,11 @@ input[type=range]{width:100%;height:32px;accent-color:var(--hull)}
   <h1>Stowaway</h1>
   <ul>
     <li>Drag a crate to slide it. Tap to turn it.</li>
-    <li>Join a red nose, a white body and a blue engine in a line, then launch.</li>
-    <li>Push junk into the chute, bottom right, for coins.</li>
-    <li>Clear the dock before the next crate, or it dents your hull.</li>
-    <li>The enemy is building too. Their missiles hole the red squares.</li>
-    <li>Crates can cross holes but not rest there. Tap one to patch it for <span id="price"></span> coins.</li>
+    <li>Join a nose, middles and an engine, then launch. Parts lock for good.</li>
+    <li>Junk down the chute pays coins.</li>
+    <li>Clear the dock before the next crate lands.</li>
+    <li>Longer rockets hit much harder, but one hit on yours destroys all of it.</li>
+    <li>Crates can't rest on holes. Tap a hole to patch it for <span id="price"></span> coins.</li>
     <li>In a hurry? Tap the belt for the next crate.</li>
   </ul>
   <button class="go" id="start">Play the computer</button>
@@ -85,7 +85,7 @@ input[type=range]{width:100%;height:32px;accent-color:var(--hull)}
   <label for="skill">Enemy skill <span></span></label><input type="range" id="skill" min="1" max="5" step="1">
   <label for="beltSeconds">Seconds between crates, both ships <span></span></label><input type="range" id="beltSeconds" min="3" max="15" step="0.5">
   <label for="size">Hold size <span></span></label><input type="range" id="size" min="5" max="7" step="1">
-  <label for="junkPerBag">Junk per four parts <span></span></label><input type="range" id="junkPerBag" min="0" max="5" step="1">
+  <label for="junkPerBag">Junk per eight parts <span></span></label><input type="range" id="junkPerBag" min="0" max="5" step="1">
   <label for="repairCost">Coins to patch a square <span></span></label><input type="range" id="repairCost" min="2" max="14" step="1">
   <p style="font-size:15px;margin-top:6px">Hold size applies from the next match.</p>
   <button class="go" id="resume">Resume</button>

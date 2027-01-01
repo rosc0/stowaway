@@ -44,7 +44,7 @@ test('every shape fits the dock and can be turned to fit the chute', () => {
 });
 
 test('four turns bring a crate home; a boxed-in crate will not turn', () => {
-  const g = empty(), p = L.add(g, 'bodyTank', 2, 2), before = JSON.stringify(p);
+  const g = empty(), p = L.add(g, 'bodyCorner', 2, 2), before = JSON.stringify(p);
   for (let i = 0; i < 4; i++) assert.ok(L.rotate(g, p, 2, 2));
   assert.equal(JSON.stringify(p), before);
   const h = empty({ size: 5 }), q = L.add(h, 'junkPlank', 0, 0);
@@ -52,29 +52,93 @@ test('four turns bring a crate home; a boxed-in crate will not turn', () => {
   assert.equal(L.rotate(h, q, 1, 0), false);
 });
 
-test('missiles work in all four directions and need a body', () => {
+// Put parts down in order, locking each one.
+const build = (g, parts) => { let p; for (const a of parts) { p = L.add(g, ...a); L.bond(g, p); } return p; };
+
+test('a nose and an engine are enough, in all four directions', () => {
   for (let r = 0; r < 4; r++) {
     const g = empty(), at = (x, y) => { const v = L.spun([x, y], r); return [v[0] + (r === 1 || r === 2 ? 5 : 0), v[1] + (r >= 2 ? 5 : 0)]; };
-    L.add(g, 'noseSlim', ...at(0, 0), r);
-    L.add(g, 'engineTiny', ...at(0, 2), r);
+    build(g, [['noseSlim', ...at(0, 0), r], ['bodySlim', ...at(0, 2), r]]);
     assert.equal(L.missiles(g).length, 0);
-    g.pieces.pop();
-    L.add(g, 'bodySlim', ...at(0, 2), r);
-    L.add(g, 'engineTiny', ...at(0, 4), r);
-    assert.equal(L.joints(g).length, 2);
-    const them = empty();
-    assert.equal(L.launch(g, them)[0].damage, 5);
-    assert.equal(them.incoming.length, 1);
+    build(g, [['engineTiny', ...at(0, 4), r]]);
+    assert.equal(g.pieces.length, 1);
+    assert.equal(L.clampsOf(g.pieces[0]).length, 2);
+    const them = empty(), [m] = L.launch(g, them);
+    assert.equal(m.damage, 9);
     L.tick(them, 5);
-    assert.equal(them.hull, 55);
+    assert.equal(them.hull, 51);
     assert.equal(g.pieces.length, 0);
   }
+  const g = empty();
+  build(g, [['noseShort', 0, 0], ['engineTiny', 0, 1]]);
+  assert.equal(L.missiles(g)[0].damage, 3);
 });
 
-test('a body works upside down', () => {
+test('a snake round a corner is one rocket that moves and turns as one', () => {
   const g = empty();
-  L.add(g, 'noseSlim', 2, 0); L.add(g, 'bodySlim', 2, 3, 2); L.add(g, 'engineTiny', 2, 4);
+  const p = build(g, [['noseShort', 1, 1], ['bodyShort', 1, 2], ['bodyCorner', 1, 3], ['engineSlim', 3, 4, 3]]);
+  assert.equal(g.pieces.length, 1);
+  assert.equal(L.cellsOf(p).length, 7);
   assert.equal(L.missiles(g).length, 1);
+  const before = L.absCells(p).map(String).sort();
+  L.slide(g, p, p.x - 1, p.y);
+  assert.deepEqual(L.absCells(p).map(([x, y]) => `${x + 1},${y}`).sort(), before);
+  L.slide(g, p, p.x + 1, p.y);
+  for (let i = 0; i < 4; i++) assert.ok(L.rotate(g, p, 1, 3, true));
+  assert.equal(new Set(L.absCells(p).map(String)).size, 7);
+  assert.equal(L.clampsOf(p).length, 3);
+  assert.equal(L.portsOf(p).length, 0);
+});
+
+test('joining two half-built rockets in any turn keeps every square where it was', () => {
+  for (let r = 0; r < 4; r++) {
+    const g = empty();
+    const a = L.add(g, 'bodySlim', 2, 2), b = L.add(g, 'noseSlim', 2, 0);
+    for (let i = 0; i < r; i++) { const [c] = L.absCells(a); if (i % 2) L.rotate(g, a, ...c, true); }
+    Object.assign(a, { x: 2, y: 2 + (a.r ? 1 : 0) }); // a middle is the same either way up
+    const cells = [...L.absCells(a), ...L.absCells(b)].map(String).sort();
+    if (L.bond(g, a)) assert.deepEqual(L.absCells(a).map(String).sort(), cells);
+  }
+  const g = empty();
+  const e = L.add(g, 'engineLong', 2, 5, 3), n = L.add(g, 'noseLong', 2, 2, 3);
+  const cells = [...L.absCells(e), ...L.absCells(n)].map(String).sort();
+  assert.equal(L.bond(g, n), 1);
+  assert.deepEqual(L.absCells(n).map(String).sort(), cells);
+});
+
+test('two noses or two engines never share a rocket', () => {
+  const g = empty();
+  build(g, [['noseSlim', 0, 0], ['bodySlim', 0, 2], ['noseShort', 0, 4, 2]]);
+  assert.equal(g.pieces.length, 2);
+  assert.equal(L.missiles(g).length, 0);
+});
+
+test('parts lock when put down, not while sliding past', () => {
+  const g = empty(), n = L.add(g, 'noseSlim', 0, 0), b = L.add(g, 'bodySlim', 2, 2);
+  L.slide(g, b, 0, 2);
+  assert.equal(L.contacts(g, b).length, 1);
+  assert.equal(g.pieces.length, 2);
+  L.settle(g, b); L.bond(g, b);
+  assert.equal(g.pieces.length, 1);
+  assert.ok(!g.pieces.includes(n));
+});
+
+test('longer is always stronger, and more so each time', () => {
+  const g = empty(), hit = n => L.powerOf(g, { shape: 'rocket', x: 0, y: 0, r: 0, parts: Array(n).fill({ shape: 'bodyShort', x: 0, y: 0, r: 0 }) });
+  for (let n = 3; n < 25; n++) { assert.ok(hit(n) > hit(n - 1)); assert.ok(hit(n + 2) - hit(n) >= hit(n) - hit(n - 2)); }
+  assert.ok(hit(17) >= L.RULES.hull);
+});
+
+test('one hit loses the whole rocket, and missiles often go for rockets', () => {
+  let hits = 0;
+  for (let seed = 1; seed <= 200; seed++) {
+    const g = L.newSide({ beltSeconds: 1e6 }, seed); g.pieces = [];
+    build(g, [['noseShort', 2, 1], ['bodySlim', 2, 2], ['bodyShort', 2, 4]]);
+    L.add(g, 'junkBox', 4, 0);
+    L.aim(g, 3); const [e] = L.tick(g, 5);
+    if (e.smashed.some(L.isRocket)) { hits++; assert.equal(g.pieces.filter(L.isRocket).length, 0); }
+  }
+  assert.ok(hits > 90 && hits < 140, `${hits} of 200`);
 });
 
 test('a blocked dock dents the hull, and enough jams sink you', () => {
@@ -146,7 +210,7 @@ test('coins have no ceiling', () => {
 
 test('a missile held out over a hole is not ready', () => {
   const g = empty();
-  L.add(g, 'noseSlim', 0, 0); L.add(g, 'bodySlim', 0, 2); L.add(g, 'engineTiny', 0, 4);
+  build(g, [['noseSlim', 0, 0], ['bodySlim', 0, 2], ['engineTiny', 0, 4]]);
   assert.equal(L.missiles(g).length, 1);
   g.holes = [[0, 4]];
   assert.equal(L.missiles(g).length, 0);
@@ -171,8 +235,8 @@ test('a missile warns first, then smashes every crate it touches and holes each 
 test('blasts are joined up, on solid floor, and grow with damage and time', () => {
   const g = empty();
   assert.ok(L.blastSize(g, 16) > L.blastSize(g, 5));
-  const early = L.blastSize(g, 8); g.t = 125;
-  assert.equal(L.blastSize(g, 8), early + 2);
+  const early = L.blastSize(g, 8); g.t = L.RULES.growSeconds;
+  assert.equal(L.blastSize(g, 8), early * 2);
   for (let seed = 1; seed <= 40; seed++) {
     const s = L.newSide({}, seed);
     for (let i = 0; i < 6; i++) {

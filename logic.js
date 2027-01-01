@@ -5,15 +5,20 @@
 export const DOCK = 2;
 export const CHUTE = 2;
 
-// Shapes face up. cells: squares filled. spine: [x, y, art]. ports: [x, y, dx, dy] joints.
+// cells: squares filled. spine: [x, y, art, quarter turns]. ports: [x, y, dx, dy], where it joins.
+// Every rocket part is one square wide, and comes in lengths of 1, 2 and 3. Longer is stronger.
+// The 3s lie on their side so that they fit in the dock.
 export const SHAPES = {
-  noseSlim:   { kind: 'nose',   cells: [[0,0],[0,1]],             spine: [[0,0,'tip'],[0,1,'collar']], ports: [[0,1,0,1]] },
-  noseWide:   { kind: 'nose',   cells: [[1,0],[0,1],[1,1],[2,1]], spine: [[1,0,'tip'],[1,1,'collar']], ports: [[1,1,0,1]] },
-  bodySlim:   { kind: 'body',   cells: [[0,0],[0,1]],             spine: [[0,0,'tube'],[0,1,'tube']],  ports: [[0,0,0,-1],[0,1,0,1]] },
-  bodyTank:   { kind: 'body',   cells: [[0,0],[0,1],[1,1]],       spine: [[0,0,'tube'],[0,1,'tube']],  ports: [[0,0,0,-1],[0,1,0,1]] },
-  engineTiny: { kind: 'engine', cells: [[0,0]],                   spine: [[0,0,'bell']],               ports: [[0,0,0,-1]] },
-  engineFin:  { kind: 'engine', cells: [[0,0],[0,1],[1,1]],       spine: [[0,0,'tube'],[0,1,'bell']],  ports: [[0,0,0,-1]] },
-  engineWide: { kind: 'engine', cells: [[1,0],[0,1],[1,1],[2,1]], spine: [[1,0,'tube'],[1,1,'bell']],  ports: [[1,0,0,-1]] },
+  noseShort:   { kind: 'nose',   cells: [[0,0]],             spine: [[0,0,'cap']],                                    ports: [[0,0,0,1]] },
+  noseSlim:    { kind: 'nose',   cells: [[0,0],[0,1]],       spine: [[0,0,'tip'],[0,1,'collar']],                     ports: [[0,1,0,1]] },
+  noseLong:    { kind: 'nose',   cells: [[0,0],[1,0],[2,0]], spine: [[2,0,'tip',1],[1,0,'red',1],[0,0,'collar',1]],   ports: [[0,0,-1,0]] },
+  bodyShort:   { kind: 'body',   cells: [[0,0]],             spine: [[0,0,'tube']],                                   ports: [[0,0,0,-1],[0,0,0,1]] },
+  bodySlim:    { kind: 'body',   cells: [[0,0],[0,1]],       spine: [[0,0,'tube'],[0,1,'tube']],                      ports: [[0,0,0,-1],[0,1,0,1]] },
+  bodyLong:    { kind: 'body',   cells: [[0,0],[1,0],[2,0]], spine: [[0,0,'tube',1],[1,0,'tube',1],[2,0,'tube',1]],   ports: [[0,0,-1,0],[2,0,1,0]] },
+  bodyCorner:  { kind: 'body',   cells: [[0,0],[0,1],[1,1]], spine: [[0,0,'tube'],[0,1,'elbow'],[1,1,'tube',1]],      ports: [[0,0,0,-1],[1,1,1,0]] },
+  engineTiny:  { kind: 'engine', cells: [[0,0]],             spine: [[0,0,'bell']],                                   ports: [[0,0,0,-1]] },
+  engineSlim:  { kind: 'engine', cells: [[0,0],[0,1]],       spine: [[0,0,'tank'],[0,1,'bell']],                      ports: [[0,0,0,-1]] },
+  engineLong:  { kind: 'engine', cells: [[0,0],[1,0],[2,0]], spine: [[0,0,'bell',1],[1,0,'tank',1],[2,0,'tank',1]],   ports: [[2,0,1,0]] },
   junkBox:    { kind: 'junk', cells: [[0,0],[1,0],[0,1],[1,1]], spine: [], ports: [] },
   junkPlank:  { kind: 'junk', cells: [[0,0],[1,0],[2,0]],       spine: [], ports: [] },
   junkCorner: { kind: 'junk', cells: [[0,0],[0,1],[1,1]],       spine: [], ports: [] },
@@ -24,16 +29,17 @@ export const SHAPES = {
 export const RULES = {
   size: 6,            // hold is size x size
   beltSeconds: 7,     // time between crates at the start
-  junkPerBag: 2,      // junk crates per bag of nose + body + body + engine
+  junkPerBag: 3,      // junk crates per bag of 2 noses, 2 engines and 4 middles
   fastest: 0.55,      // belt never gets quicker than this share of beltSeconds
   rampSeconds: 400,   // higher = gentler speed-up
   hull: 60,
   jamDamage: 6,
   ejectDamage: 4,
-  extraBodyBonus: 5,
+  powerCurve: 6,      // damage is length + length squared / this, so lower means long rockets hit harder
   warning: 4,         // seconds a marker shows before a missile lands
   blastPer: 4,        // one blast square for this much missile damage...
-  growSeconds: 60,    // ...and one more for each of these that has passed
+  growSeconds: 180,   // ...and blasts are twice the size after this long
+  homing: 0.5,        // how often a missile goes for a rocket being built, not a random square
   skill: 3,           // enemy skill, 1 to 5
   coinsPerSquare: 1,  // scrap value
   repairCost: 4,      // coins to patch one hole
@@ -41,16 +47,26 @@ export const RULES = {
 
 const turn = ([x, y]) => [-y, x];
 export const spun = (v, r) => { for (let i = 0; i < (r & 3); i++) v = turn(v); return v; };
-export const cellsOf = (p, r = p.r) => SHAPES[p.shape].cells.map(c => spun(c, r));
+
+// A crate is one part. A rocket is several, locked together: { parts: [{ shape, x, y, r }] }, placed as one.
+export const partsOf = p => p.parts || [{ shape: p.shape, x: 0, y: 0, r: 0 }];
+export const cellsOf = (p, r = p.r) => partsOf(p).flatMap(q => SHAPES[q.shape].cells.map(c => { const [x, y] = spun(c, q.r); return spun([x + q.x, y + q.y], r); }));
 export const absCells = p => cellsOf(p).map(([x, y]) => [x + p.x, y + p.y]);
-export const portsOf = p => SHAPES[p.shape].ports.map(([x, y, dx, dy]) => {
-  const [a, b] = spun([x, y], p.r), [c, d] = spun([dx, dy], p.r);
-  return [a + p.x, b + p.y, c, d];
-});
+const allPorts = p => partsOf(p).flatMap(q => SHAPES[q.shape].ports.map(([x, y, dx, dy]) => {
+  const [a, b] = spun([x, y], q.r), [c, d] = spun([a + q.x, b + q.y], p.r), [e, f] = spun([dx, dy], q.r + p.r);
+  return [c + p.x, d + p.y, e, f];
+}));
+const meets = (a, b) => a[0] + a[2] === b[0] && a[1] + a[3] === b[1] && a[2] === -b[2] && a[3] === -b[3];
+export const portsOf = p => { const all = allPorts(p); return all.filter(a => !all.some(b => meets(a, b))); }; // the open ones
+export const clampsOf = p => { const all = allPorts(p); return all.filter((a, i) => all.some((b, j) => j > i && meets(a, b))); };
+export const isRocket = p => !!p.parts;
+export const has = (p, kind) => partsOf(p).some(q => SHAPES[q.shape].kind === kind);
+export const powerOf = (g, p) => { const n = cellsOf(p).length; return Math.round(n + n * n / g.rules.powerCurve); };
+
 export const pieceAt = (g, x, y) => g.pieces.find(p => absCells(p).some(c => c[0] === x && c[1] === y));
 
 const pick = (g, a) => a[Math.floor(rand(g) * a.length)];
-function rand(g) { // small seeded generator, so a match can be replayed
+export function rand(g) { // small seeded generator, so a match can be replayed
   g.seed = (g.seed + 0x6D2B79F5) | 0;
   let t = Math.imul(g.seed ^ (g.seed >>> 15), 1 | g.seed);
   t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
@@ -60,12 +76,12 @@ function rand(g) { // small seeded generator, so a match can be replayed
 function refill(g) {
   while (g.belt.length < 4) {
     if (!g.bag.length) {
-      const bag = ['nose', 'body', 'body', 'engine', ...Array(g.rules.junkPerBag).fill('junk')];
+      const bag = ['nose', 'nose', 'engine', 'engine', ...Object.keys(SHAPES).filter(k => SHAPES[k].kind === 'body'), ...Array(g.rules.junkPerBag).fill('junk')];
       for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(rand(g) * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; }
       g.bag = bag;
     }
     const kind = g.bag.pop();
-    g.belt.push(pick(g, Object.keys(SHAPES).filter(k => SHAPES[k].kind === kind)));
+    g.belt.push(SHAPES[kind] ? kind : pick(g, Object.keys(SHAPES).filter(k => SHAPES[k].kind === kind)));
   }
 }
 
@@ -75,7 +91,7 @@ export function newSide(rules = {}, seed = 1) {
   const g = { rules: r, seed, t: 0, wait: 0, nextId: 1, pieces: [], belt: [], bag: [], holes: [], coins: 0, incoming: [],
     hull: r.hull, stats: { scrapped: 0, jams: 0, launched: 0, best: 0 } };
   add(g, 'junkCorner', 0, n - 2);
-  add(g, 'bodyTank', 3, n - 3);
+  add(g, 'bodyCorner', 3, n - 3);
   refill(g);
   return g;
 }
@@ -170,7 +186,7 @@ export function rotate(g, p, cx, cy, held = false) {
 export function dropIntoChute(g, p) {
   if (!absCells(p).some(([x, y]) => inChute(g, x, y))) return false;
   remove(g, p);
-  const coins = SHAPES[p.shape].cells.length * g.rules.coinsPerSquare;
+  const coins = cellsOf(p).length * g.rules.coinsPerSquare;
   g.coins += coins;
   g.stats.scrapped++;
   return coins;
@@ -192,12 +208,18 @@ function pickHole(g, emptyOnly) {
   return spots.length ? pick(g, spots) : null;
 }
 
-export const blastSize = (g, damage) => Math.max(1, Math.round(damage / g.rules.blastPer)) + Math.floor(g.t / g.rules.growSeconds);
+export const blastSize = (g, damage) => Math.max(1, Math.round(damage / g.rules.blastPer * (1 + g.t / g.rules.growSeconds)));
+
+// Where a missile comes down. Often on a rocket being built, if there is one.
+function pickTarget(g) {
+  const built = g.pieces.filter(p => isRocket(p)).flatMap(absCells).filter(([x, y]) => y >= 0 && y < g.rules.size && !isHole(g, x, y));
+  if (built.length && rand(g) < g.rules.homing) return pick(g, built);
+  return pickHole(g) || [Math.floor(rand(g) * g.rules.size), Math.floor(rand(g) * g.rules.size)];
+}
 
 // A ragged, joined-up patch of solid floor. Smaller than asked for if there is not that much left.
 function pickBlast(g, size) {
-  const n = g.rules.size, first = pickHole(g) || [Math.floor(rand(g) * n), Math.floor(rand(g) * n)];
-  const cells = [first];
+  const n = g.rules.size, cells = [pickTarget(g)];
   while (cells.length < size) {
     const edge = cells.flatMap(([x, y]) => [[x+1,y],[x-1,y],[x,y+1],[x,y-1]]).filter(([x, y]) =>
       x >= 0 && x < n && y >= 0 && y < n && !isHole(g, x, y) && !cells.some(c => c[0] === x && c[1] === y));
@@ -214,7 +236,7 @@ export function aim(g, damage) {
   return shot;
 }
 
-// A missile smashes every crate its blast touches and holes each square on its own.
+// A missile smashes every crate and whole rocket its blast touches and holes each square on its own.
 function land(g, { cells, damage }) {
   const smashed = g.pieces.filter(p => absCells(p).some(([x, y]) => cells.some(c => c[0] === x && c[1] === y)));
   for (const p of smashed) remove(g, p);
@@ -225,41 +247,36 @@ function land(g, { cells, damage }) {
 
 function hurt(g, n) { g.hull = Math.max(0, g.hull - n); }
 
-function joined(g, [x, y, dx, dy]) {
-  for (const q of g.pieces) for (const port of portsOf(q))
-    if (port[0] === x + dx && port[1] === y + dy && port[2] === -dx && port[3] === -dy) return { q, port };
-}
-
-export function joints(g) {
+// What p would lock on to where it is now. One rocket can't have two noses or two engines.
+export function contacts(g, p) {
   const out = [];
-  for (const p of g.pieces) for (const port of portsOf(p)) {
-    const j = joined(g, port);
-    // two bodies, a nose and a body, or a body and an engine. Nose straight to engine does not count.
-    if (j && p.id < j.q.id && (SHAPES[p.shape].kind === 'body' || SHAPES[j.q.shape].kind === 'body')) out.push(port);
+  for (const port of portsOf(p)) for (const q of g.pieces) {
+    if (q.id === p.id || (has(p, 'nose') && has(q, 'nose')) || (has(p, 'engine') && has(q, 'engine'))) continue;
+    if (portsOf(q).some(b => meets(port, b))) out.push({ q, port });
   }
   return out;
 }
 
-// Follow the joints from a nose or an engine. end: the kind of part at the far end, or 'open'.
-export function chainFrom(g, start) {
-  const parts = [start];
-  let port = portsOf(start)[0];
-  for (;;) {
-    const j = joined(g, port);
-    if (!j || parts.includes(j.q)) return { parts, end: 'open', port };
-    parts.push(j.q);
-    const kind = SHAPES[j.q.shape].kind;
-    if (kind !== 'body') return { parts, end: kind, port: null };
-    port = portsOf(j.q).find(o => !(o[0] === j.port[0] && o[1] === j.port[1] && o[2] === j.port[2] && o[3] === j.port[3]));
+// Lock p to every part it touches, for good. Called when a crate is put down or turned, never as it slides past.
+export function bond(g, p) {
+  let n = 0;
+  for (let c; (c = contacts(g, p)[0]); n++) {
+    const { q } = c, back = 4 - p.r;
+    const moved = partsOf(q).map(a => {
+      const [x, y] = spun([a.x, a.y], q.r), [u, v] = spun([x + q.x - p.x, y + q.y - p.y], back);
+      return { shape: a.shape, x: u, y: v, r: (a.r + q.r + back) & 3 };
+    });
+    p.parts = [...partsOf(p), ...moved];
+    p.shape = 'rocket';
+    remove(g, q);
   }
+  return n;
 }
 
-// A missile is a nose, one or more bodies, then an engine, joined in a line on solid floor.
+// A rocket with a nose and an engine is ready to go, once it is on solid floor.
 export function missiles(g) {
-  return g.pieces.filter(p => SHAPES[p.shape].kind === 'nose').map(p => chainFrom(g, p))
-    .filter(c => c.end === 'engine' && c.parts.length > 2 && !c.parts.some(p => overHole(g, p)))
-    .map(({ parts }) => ({ ids: parts.map(p => p.id),
-      damage: parts.reduce((s, p) => s + SHAPES[p.shape].cells.length, 0) + g.rules.extraBodyBonus * (parts.length - 3) }));
+  return g.pieces.filter(p => isRocket(p) && has(p, 'nose') && has(p, 'engine') && !overHole(g, p))
+    .map(p => ({ ids: [p.id], damage: powerOf(g, p) }));
 }
 
 // Fire everything that is ready at the other ship.

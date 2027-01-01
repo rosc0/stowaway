@@ -2,7 +2,7 @@
 import * as L from './logic.js';
 
 export const DELAY = [0, 4.2, 3, 2.1, 1.4, 0.9]; // seconds between actions at each skill
-const kind = p => L.SHAPES[p.shape].kind;
+const junk = p => L.has(p, 'junk');
 const inDock = p => L.absCells(p).some(c => c[1] < 0);
 
 // Everywhere a crate can be carried to, and whether it can reach the chute.
@@ -32,7 +32,7 @@ export function reach(g, p) {
 }
 
 // How good a hold looks: finished missiles, then half-built ones with room to grow.
-export function value(g) {
+export function value(g, goal = g.goal || 0) {
   const n = g.rules.size, full = new Set(g.holes.map(h => h[0] + h[1] * 100));
   for (const p of g.pieces) for (const [x, y] of L.absCells(p)) full.add(x + y * 100);
   const room = ([x, y, dx, dy], want) => {
@@ -40,47 +40,49 @@ export function value(g) {
     while (run < want) { x += dx; y += dy; if (x < 0 || y < 0 || x >= n || y >= n || full.has(x + y * 100)) break; run++; }
     return run;
   };
-  let v = L.missiles(g).reduce((s, m) => s + 80 + 4 * m.damage, 0);
+  let v = 0;
   // keep a lane open: two squares wide from the dock down the right-hand side to the chute
   for (const p of g.pieces) for (const [x, y] of L.absCells(p)) {
-    if (x >= n - L.CHUTE) v -= y >= n - 2 ? 6 : 3;
-    else if (y === 0) v -= 3;
+    if (x >= n - L.CHUTE) v -= y >= n - 2 ? 8 : 5;
+    else if (y === 0) v -= 7;
+    else if (y === 1) v -= 2;
   }
   for (const p of g.pieces) {
     if (inDock(p)) v -= 25;
-    const k = kind(p);
-    if (k === 'junk') { v -= 6; continue; }
-    if (k === 'body') { v += 1.2 * L.portsOf(p).reduce((s, port) => s + room(port, 2), 0); continue; }
-    const c = L.chainFrom(g, p);
-    if (c.end === k || (c.end !== 'open' && c.parts.length < 3)) { v -= 20; continue; } // nose to nose goes nowhere
-    v += 15 * (c.parts.length - 1);
-    if (c.end === 'open') { const want = (k === 'nose' ? 1 : 2) + (c.parts.length > 1 ? 0 : 2), got = room(c.port, want); v += 2 * got - (got < want ? 8 : 0); }
+    if (junk(p)) { v -= 6; continue; }
+    const long = L.cellsOf(p).length, open = L.portsOf(p), rocket = L.isRocket(p);
+    if (rocket && !open.length) { v += long >= goal ? 60 + 2 * L.powerOf(g, p) : 2; continue; } // finished too soon is a waste
+    if (rocket) v += 12 * (p.parts.length - 1) + 2 * long;
+    for (const port of open) { const got = room(port, 3); v += got ? got * (rocket ? 2 : 1) : rocket ? -9 : -5; }
   }
   return v;
 }
 
-function bestSpot(g, p, spots) {
-  const was = [p.x, p.y, p.r];
+// What the hold would be worth with p put down there, locked to whatever it touches.
+function worth(g, p, [x, y, r], goal) {
+  const q = { ...p, x, y, r }, h = { ...g, pieces: g.pieces.map(o => o === p ? q : o) };
+  L.bond(h, q);
+  return value(h, goal) + Math.abs(x - g.rules.size / 2 + .5) * .2;
+}
+function bestSpot(g, p, spots, goal) {
   let best = null, top = -Infinity;
-  for (const s of spots) {
-    [p.x, p.y, p.r] = s;
-    const v = value(g) + Math.abs(s[0] - g.rules.size / 2 + .5) * .2;
-    if (v > top) { top = v; best = s; }
-  }
-  [p.x, p.y, p.r] = was;
+  for (const s of spots) { const v = worth(g, p, s, goal); if (v > top) { top = v; best = s; } }
   return { best, top };
 }
+const put = (g, p, [x, y, r]) => { Object.assign(p, { x, y, r }); return { moved: p.id, joined: L.bond(g, p) }; };
 
 const scrap = (g, p) => { // carry it to the chute: same pay, same rules
   p.y = g.rules.size - Math.min(...L.cellsOf(p).map(c => c[1]));
   p.x = g.rules.size - L.CHUTE - Math.min(...L.cellsOf(p).map(c => c[0]));
   return L.dropIntoChute(g, p);
 };
-const without = (g, p) => value({ ...g, pieces: g.pieces.filter(q => q !== p) });
+const without = (g, p, goal) => value({ ...g, pieces: g.pieces.filter(q => q !== p) }, goal);
+const GOALS = [2, 3, 4, 5, 6, 8, 11]; // how long a rocket it fancies building next
 
 // Take one action. Returns what it did, for the sake of the picture and the tests.
 export function act(g, target, skill = 3) {
-  if (L.missiles(g).length) return { launched: L.launch(g, target) };
+  if (L.missiles(g).length) { g.goal = 0; return { launched: L.launch(g, target) }; }
+  g.goal ||= !g.stats.launched ? 3 : GOALS[Math.floor(L.rand(g) * GOALS.length)];
 
   if (!L.dockBusy(g) && g.coins >= g.rules.repairCost && g.holes.length) { // patch where the most floor is still whole
     const whole = ([x, y]) => [[1,0],[-1,0],[0,1],[0,-1]].filter(([a, b]) => !L.isHole(g, x + a, y + b) && x + a >= 0 && x + a < g.rules.size && y + b >= 0 && y + b < g.rules.size).length;
@@ -90,21 +92,29 @@ export function act(g, target, skill = 3) {
   }
 
   const used = g.holes.length + g.pieces.reduce((s, p) => s + L.cellsOf(p).length, 0);
-  const crowded = g.rules.size ** 2 - used < 17;
-  const order = [...g.pieces].sort((a, b) => inDock(b) - inDock(a) || (kind(b) === 'junk') - (kind(a) === 'junk'));
-  const now = value(g);
+  const free = g.rules.size ** 2 - used, crowded = free < 18 || (L.dockBusy(g) && g.wait > .5);
+  const goal = crowded ? 0 : g.goal;
+  const order = [...g.pieces].sort((a, b) => inDock(b) - inDock(a) || junk(b) - junk(a));
+  const now = value(g, goal);
   let worst = null, move = null;
   for (const p of order) {
     const { spots, chute } = reach(g, p), docked = inDock(p);
-    if (kind(p) === 'junk') { if (chute) { scrap(g, p); return { scrapped: p.shape }; } }
-    const { best, top } = bestSpot(g, p, spots), gone = without(g, p);
-    if (docked && best && !(crowded && chute && top < gone + 12)) { [p.x, p.y, p.r] = best; return { moved: p.id }; }
+    if (junk(p)) { if (chute) { scrap(g, p); return { scrapped: p.shape }; } }
+    const { best, top } = bestSpot(g, p, spots, goal), gone = without(g, p, goal);
+    if (docked && best && !(chute && top < gone + (crowded ? 12 : free < 24 ? 0 : -6))) return put(g, p, best);
     if (docked && chute) { scrap(g, p); return { scrapped: p.shape }; }
     if (best && top > now + 4 && (!move || top > move.top)) move = { p, best, top };
     if (chute && (!worst || gone > worst.gone)) worst = { p, gone };
   }
-  if (move) { [move.p.x, move.p.y, move.p.r] = move.best; return { moved: move.p.id }; }
+  if (move) return put(g, move.p, move.best);
   if (worst && (crowded || L.dockBusy(g))) { scrap(g, worst.p); return { scrapped: worst.p.shape }; }
-  if (skill >= 3 && !L.dockBusy(g) && !crowded) return { hurried: L.deliver(g) };
+  if (skill >= 3 && !L.dockBusy(g) && free > 32 - 3 * skill && g.wait < .6) return { hurried: L.deliver(g) };
+  const stuck = g.pieces.find(inDock);
+  if (stuck && g.wait > .4) { // walled in: blast the smallest thing that frees the dock
+    const opens = q => { const { spots, chute } = reach({ ...g, pieces: g.pieces.filter(o => o !== q) }, stuck); return chute || spots.length; };
+    const q = g.pieces.filter(o => o !== stuck && opens(o)).sort((a, b) => L.cellsOf(a).length - L.cellsOf(b).length)[0] || stuck;
+    L.eject(g, q);
+    return { ejected: q.id };
+  }
   return {};
 }

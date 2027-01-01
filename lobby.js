@@ -1,7 +1,7 @@
 // Who is in the room, who wants to play whom, and the messages of a match.
 // There is no server: every phone says hello every two seconds and keeps its own list.
 // Each player's phone is in charge of that player's own ship, and tells the other what happened to it.
-import { SHAPES, RULES } from './logic.js';
+import { SHAPES, RULES, partsOf } from './logic.js';
 
 const NAMES = Object.keys(SHAPES);
 const GONE = 7000, DROPPED = 12000, ASK_LASTS = 6000;
@@ -11,15 +11,21 @@ const list = (v, max, ok) => Array.isArray(v) && v.length <= max && v.every(ok);
 const cell = c => list(c, 2, n => int(n, 0, RULES.size - 1)) && c.length === 2;
 const hit = s => s && int(s.n, 1, 1e6) && list(s.c, 49, cell) && int(s.d, 0, 999);
 
+const part = q => list(q, 4, Number.isInteger) && q.length === 4 && int(q[0], 0, NAMES.length - 1) && int(q[1], -12, 12) && int(q[2], -12, 12) && int(q[3], 0, 3);
+const crate = p => list(p, 5, () => true) && p.length === 5 && int(p[0], 0, 1e7) && int(p[1], -12, 18) && int(p[2], -12, 18) && int(p[3], 0, 3) && list(p[4], 30, part) && p[4].length > 0;
+
 // Ship state, squeezed for sending, and checked on arrival: strangers can write to a public broker.
 export const pack = (g, net) => ({ h: g.hull, l: g.stats.launched, o: g.holes, s: net.shots.slice(-8), e: net.events.slice(-8),
-  i: g.incoming.map(s => s.cells), p: g.pieces.map(p => [p.id, NAMES.indexOf(p.shape), p.x, p.y, p.r]) });
+  i: g.incoming.map(s => s.cells), p: g.pieces.map(p => [p.id, p.x, p.y, p.r, partsOf(p).map(q => [NAMES.indexOf(q.shape), q.x, q.y, q.r])]) });
 export function unpack(s) {
   if (!s || !int(s.h, 0, RULES.hull) || !int(s.l, 0, 1e5) || !list(s.o, 49, cell) || !list(s.i, 30, c => list(c, 49, cell)) ||
       !list(s.s, 8, hit) || !list(s.e, 8, hit) ||
-      !list(s.p, 60, p => list(p, 5, Number.isInteger) && p.length === 5 && int(p[1], 0, NAMES.length - 1) && int(p[2], -9, 15) && int(p[3], -9, 15) && int(p[4], 0, 3))) return null;
+      !list(s.p, 60, crate)) return null;
   return { hull: s.h, launched: s.l, holes: s.o, incoming: s.i.map(cells => ({ cells, left: 1 })), shots: s.s, events: s.e,
-    pieces: s.p.map(([id, k, x, y, r]) => ({ id, shape: NAMES[k], x, y, r })) };
+    pieces: s.p.map(([id, x, y, r, parts]) => {
+      const q = parts.map(([k, x, y, r]) => ({ shape: NAMES[k], x, y, r }));
+      return q.length > 1 ? { id, shape: 'rocket', x, y, r, parts: q } : { id, shape: q[0].shape, x, y, r };
+    }) };
 }
 
 export const tidyName = s => String(s ?? '').replace(/[^\p{L}\p{N} '\-]/gu, '').trim().slice(0, 12) || 'Player';

@@ -7,7 +7,9 @@ This is the first prototype. Play a bot that runs its own hold by the same rules
 ## Play
 
 - Drag a crate to slide it, and tap to turn it. While dragging, a second finger, the mouse wheel or `R` turns it.
-- Join a nose, one or more bodies and an engine in a line, then launch (or press space).
+- Put a nose and an engine together, with as many middles and corners between them as you dare, then launch (or press space). Parts lock for good when you put them down touching.
+- Longer is stronger, and much stronger: 2 squares do 3 damage, 6 do 12, 12 do 36 and 17 would sink a full hull.
+- One hit destroys a whole rocket, and missiles often go for rockets being built.
 - Drag junk into the chute at the bottom right and let go. It pays a coin per square.
 - Clear the top dock before the next crate lands, or it dents your hull.
 - An incoming missile marks a patch of squares, then smashes the crates on it, holes each square and hurts the hull. Bigger missiles and longer matches mean bigger blasts. Yours do the same to them. Jams hole a square too.
